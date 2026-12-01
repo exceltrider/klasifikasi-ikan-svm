@@ -1,0 +1,20 @@
+# Virtual environment & cache Python
+.venv/
+.venv-bg/
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# File bobot model SAM & dataset mentah berukuran besar (melebihi limit 100 MB GitHub)
+sam2.1_b.pt
+dataset_sam_v2/
+
+# Hasil tangkapan kamera sementara & lock file Excel
+hasil/tangkapan_kamera/
+~$*.xlsx
+
+# File sistem & editor
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

@@ -1,0 +1,113 @@
+========================================================================
+BUKTI LOG EKSEKUSI PROGRAM (EXECUTION LOG)
+Proyek  : Penerapan Support Vector Machine (SVM) untuk Klasifikasi Citra
+          Ikan Patin, Gabus, dan Lele
+Nama    : Excel Tri Dermawan
+NIM     : 12450111812
+Kelas   : TIF 5E
+========================================================================
+
+--- [1] Cek Jumlah Dataset (check_dataset.py) ---
+PS D:\Project\Klasifikasi Ikan SVM> .\.venv\Scripts\python.exe check_dataset.py
+FISH DATASET INSPECTION
+------------------------------
+Patin: 57 images
+Gabus: 60 images
+Lele: 84 images
+------------------------------
+Total images: 201
+
+
+--- [2] Cek Keterbacaan Citra (check_image_quality.py) ---
+PS D:\Project\Klasifikasi Ikan SVM> .\.venv\Scripts\python.exe check_image_quality.py
+IMAGE QUALITY CHECK
+----------------------------------------
+Patin: 57 readable images
+Gabus: 60 readable images
+Lele: 84 readable images
+----------------------------------------
+Total images checked: 201
+Readable images: 201
+Unreadable images: 0
+
+
+--- [3] Ekstraksi 8 Fitur Baseline HSV + GLCM (extract_hsv_glcm_8fitur.py) ---
+PS D:\Project\Klasifikasi Ikan SVM> .\.venv\Scripts\python.exe extract_hsv_glcm_8fitur.py
+Images processed successfully: 201
+
+8-FEATURE HSV + GLCM EXTRACTION COMPLETE (COMPACT & 100% LIVE FORMULAS)
+Images exported: 201
+Errors: 0
+Excel file (1 foto = 1 baris + semua rumus manual): D:\Project\Klasifikasi Ikan SVM\hasil\baseline_hsv_glcm_8fitur.xlsx
+CSV file (numeric values): D:\Project\Klasifikasi Ikan SVM\hasil\baseline_hsv_glcm_8fitur.csv
+
+Class counts:
+  patin   : 57
+  gabus   : 60
+  lele    : 84
+
+
+--- [4] Pelatihan, Tuning Grid Search, Evaluasi K-Fold & Hold-Out SVM (train_svm_model.py) ---
+PS D:\Project\Klasifikasi Ikan SVM> .\.venv\Scripts\python.exe train_svm_model.py
+======================================================================
+PELATIHAN & EVALUASI SVM OPTIMAL 16 FITUR (4 HSV + 4 GLCM + 8 HOG)
+======================================================================
+Ekstraksi 16 fitur (HSV+GLCM+HOG): 201 foto...
+Dataset total : 201 foto patin=57, gabus=60, lele=84
+Dataset unik  : 169 foto (Redmi=152, Internet=17)
+
+[1/5] Grid Search 16 Fitur (Linear, Polynomial, RBF)...
+  Best LINEAR (C=10.0, gamma=0.0625, deg=1): 5-Fold Unik=98.22% | Internet OOF=94.1% | Full=99.50%
+  Best POLY   (C=10.0, gamma=0.05, deg=3): 5-Fold Unik=98.22% | Internet OOF=94.1% | Full=99.50%
+  Best RBF    (C=10.0, gamma=0.015625, deg=3): 5-Fold Unik=98.82% | Internet OOF=100.0% | Full=100.00%
+
+  >>> MODEL TERBAIK (16 FITUR): SVM RBF (C=10.0, gamma=0.015625)
+
+[2/5] Evaluasi K-Fold Cross Validation (3-Fold, 4-Fold, 5-Fold)...
+  LINEAR 3-Fold | Full:  96.52% | Unik:  98.22%
+  LINEAR 4-Fold | Full:  99.00% | Unik:  98.82%
+  LINEAR 5-Fold | Full:  99.50% | Unik:  98.22%
+  POLY   3-Fold | Full:  96.52% | Unik:  98.22%
+  POLY   4-Fold | Full:  99.00% | Unik:  97.63%
+  POLY   5-Fold | Full:  99.50% | Unik:  98.22%
+  RBF    3-Fold | Full:  95.52% | Unik:  98.82%
+  RBF    4-Fold | Full:  98.51% | Unik:  98.82%
+  RBF    5-Fold | Full: 100.00% | Unik:  98.82%
+
+[3/5] Evaluasi Hold-Out 80/20 (Stratified)...
+  Hold-Out 80/20 (Full 201 -> 40 uji): Akurasi = 100.00%, Macro F1 = 100.00%
+  Hold-Out 80/20 (Unik 169 -> 34 uji): Akurasi = 97.06%, Macro F1 = 97.54%
+  PERBANDINGAN 8 vs 16 FITUR (Foto Internet OOF): 76.5% -> 100.0%
+
+[4/5] Melatih Model Final 16 Fitur pada Seluruh 201 Foto...
+  Model tersimpan: D:\Project\Klasifikasi Ikan SVM\models\svm_fish_model.json (16 fitur, SV=50)
+
+[5/5] Membuat Grafik & Laporan Evaluasi Excel (Rumus Live)...
+  Excel 16 Fitur  : D:\Project\Klasifikasi Ikan SVM\hasil\fitur_16_hsv_glcm_hog.xlsx
+  Laporan Evaluasi: D:\Project\Klasifikasi Ikan SVM\hasil\evaluasi_svm\laporan_evaluasi_svm.xlsx
+  Grafik Evaluasi : D:\Project\Klasifikasi Ikan SVM\hasil\evaluasi_svm
+
+SELESAI!
+
+
+--- [5] Uji Prediksi End-to-End Aplikasi Desktop (201 Tersegmentasi & 17 Foto Mentah Internet) ---
+Segmented 201 check: 201/201 (100.00%)
+Top badge: 16 Fitur · SVM RBF (SV 50) · CV 100.0%
+  [OK  ] patin -> Ikan Patin  | 91.8%  ·  Tinggi   | HOG=Bin 3 (68°)    | 1201790659_169.jpeg
+  [OK  ] patin -> Ikan Patin  | 99.5%  ·  Tinggi   | HOG=Bin 4 (90°)    | 1778921642917-p2dgk2.webp
+  [OK  ] patin -> Ikan Patin  | 92.0%  ·  Tinggi   | HOG=Bin 4 (90°)    | image.jpg
+  [OK  ] patin -> Ikan Patin  | 78.5%  ·  Tinggi   | HOG=Bin 4 (90°)    | jenis-jenis-ikan-patin-ikan-
+  [OK  ] patin -> Ikan Patin  | 91.7%  ·  Tinggi   | HOG=Bin 3 (68°)    | PqoKnetjdbzLKHaPQwPfBKGv52UM
+  [OK  ] gabus -> Ikan Gabus  | 93.3%  ·  Tinggi   | HOG=Bin 3 (68°)    | 066453600_1595582575-Ekstrak
+  [OK  ] gabus -> Ikan Gabus  | 96.1%  ·  Tinggi   | HOG=Bin 3 (68°)    | 097021700_1606719575-Tahukah
+  [OK  ] gabus -> Ikan Gabus  | 96.1%  ·  Tinggi   | HOG=Bin 3 (68°)    | 1-Gabus.JPG.jpg
+  [OK  ] gabus -> Ikan Gabus  | 97.0%  ·  Tinggi   | HOG=Bin 3 (68°)    | id-11134207-8224t-mkk4axgvgg
+  [OK  ] gabus -> Ikan Gabus  | 99.2%  ·  Tinggi   | HOG=Bin 3 (68°)    | ikan-gabus.webp
+  [OK  ] gabus -> Ikan Gabus  | 96.7%  ·  Tinggi   | HOG=Bin 4 (90°)    | images (18).jpg
+  [OK  ] gabus -> Ikan Gabus  | 94.9%  ·  Tinggi   | HOG=Bin 4 (90°)    | istockphoto-1849321169-612x6
+  [OK  ] lele  -> Ikan Lele   | 92.4%  ·  Tinggi   | HOG=Bin 4 (90°)    | 057465700_1582721737-Viral-B
+  [OK  ] lele  -> Ikan Lele   | 83.9%  ·  Tinggi   | HOG=Bin 4 (90°)    | 062789000_1496475543-Lele-Me
+  [OK  ] lele  -> Ikan Lele   | 63.7%  ·  Sedang   | HOG=Bin 3 (68°)    | Hf6b6b48d8f4840889b78f9fe742
+  [OK  ] lele  -> Ikan Lele   | 83.2%  ·  Sedang   | HOG=Bin 0 (0°)     | ikan_lele.jpg
+  [OK  ] lele  -> Ikan Lele   | 92.2%  ·  Tinggi   | HOG=Bin 4 (90°)    | image.jpg
+GUI Raw Internet GrabCut Score: 17/17 (100.0%)
