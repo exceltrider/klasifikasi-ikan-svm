@@ -63,7 +63,6 @@ Klasifikasi Ikan SVM/
 ├── svm_core.py                          # Implementasi inti Multi-class SVM (SMO)
 ├── train_svm_model.py                   # Training, Grid Search, K-Fold, grafik & Excel
 ├── app_deteksi_ikan.py                  # Aplikasi desktop deteksi ikan (upload & kamera)
-├── run_semua.bat                        # Shortcut jalankan pipeline dari awal sampai akhir
 ├── run_app.bat                          # Shortcut membuka aplikasi desktop
 └── requirements.txt                     # Daftar library Python yang dibutuhkan
 ```
@@ -88,7 +87,6 @@ Klasifikasi Ikan SVM/
    python extract_hsv_glcm_8fitur.py
    python train_svm_model.py
    ```
-   Atau jalankan `run_semua.bat` untuk mengeksekusi seluruh tahapan secara berurutan.
 
 3. **Buka aplikasi deteksi ikan (upload foto / kamera):**
    ```bash

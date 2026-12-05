@@ -381,6 +381,73 @@ class MultiClassSVM:
             "z_scores": xs.tolist(),
         }
 
+    def decision_details(self, x_vec):
+        # Mengembalikan rincian lengkap 3 pasangan One-vs-One, voting, Platt, & probabilitas akhir
+        x_arr = np.asarray(x_vec, dtype=np.float64).reshape(1, -1)
+        xs = self.scaler_.transform(x_arr)[0]
+        k = len(self.classes_)
+        votes = {cls: 0.0 for cls in self.classes_}
+        margin_tie = {cls: 0.0 for cls in self.classes_}
+        pairs = {}
+
+        for i in range(k):
+            for j in range(i + 1, k):
+                cls_a, cls_b = self.classes_[i], self.classes_[j]
+                key = f"{cls_a}__vs__{cls_b}"
+                clf = self.models_[key]
+                sv = clf.support_vectors_
+                diff = sv - xs.reshape(1, -1)
+                dist_sq = np.sum(diff * diff, axis=1)
+                if clf.kernel == "rbf":
+                    k_vals = np.exp(-clf.gamma * dist_sq)
+                else:
+                    k_vals = compute_kernel_matrix(
+                        xs.reshape(1, -1), sv, kernel=clf.kernel,
+                        gamma=clf.gamma, degree=clf.degree, coef0=clf.coef0,
+                    )[0]
+                contribs = clf.dual_coef_ * k_vals
+                f_val = float(np.sum(contribs) + clf.b_)
+                z_platt = float(np.clip(clf.platt_a_ * f_val + clf.platt_b_, -30.0, 30.0))
+                p_a = float(1.0 / (1.0 + math.exp(z_platt)))
+                winner = cls_a if f_val >= 0.0 else cls_b
+
+                votes[winner] += 1.0
+                margin_tie[cls_a] += f_val
+                margin_tie[cls_b] -= f_val
+
+                pairs[key] = {
+                    "cls_a": cls_a,
+                    "cls_b": cls_b,
+                    "n_sv": int(sv.shape[0]),
+                    "b": float(clf.b_),
+                    "platt_a": float(clf.platt_a_),
+                    "platt_b": float(clf.platt_b_),
+                    "dist_sq": dist_sq.tolist(),
+                    "kernel_vals": k_vals.tolist(),
+                    "contributions": contribs.tolist(),
+                    "decision_score": f_val,
+                    "winner": winner,
+                    "platt_prob_a": p_a,
+                    "platt_prob_b": float(1.0 - p_a),
+                }
+
+        final_scores = {
+            cls: float(votes[cls] + 1e-4 * math.tanh(margin_tie[cls]))
+            for cls in self.classes_
+        }
+        pred_label = max(self.classes_, key=lambda c: final_scores[c])
+        probs = self.predict_proba(x_arr)[0]
+        prob_dict = {cls: float(probs[i]) for i, cls in enumerate(self.classes_)}
+        return {
+            "z_scores": xs.tolist(),
+            "pairs": pairs,
+            "votes": votes,
+            "margin_tie": margin_tie,
+            "final_scores": final_scores,
+            "probabilities": prob_dict,
+            "label": pred_label,
+        }
+
     def total_support_vectors(self):
         return sum(m.support_vectors_.shape[0] for m in self.models_.values())
 

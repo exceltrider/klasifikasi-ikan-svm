@@ -1,7 +1,7 @@
 from pathlib import Path
 from PIL import Image
 
-PROJECT_DIR = Path(r"D:\\Project\\Klasifikasi Ikan SVM")
+PROJECT_DIR = Path(__file__).resolve().parent
 INPUT_DIR = PROJECT_DIR / "dataset_sam_v2"
 OUTPUT_DIR = PROJECT_DIR / "dataset_sam_compressed"
 MAX_SIDE = 1200

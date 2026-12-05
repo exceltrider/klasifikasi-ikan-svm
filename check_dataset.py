@@ -1,7 +1,7 @@
 
 from pathlib import Path
 
-dataset_dir = Path("dataset")
+dataset_dir = Path(__file__).resolve().parent / "dataset"
 fish_classes = ["patin", "gabus", "lele"]
 image_extensions = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
 

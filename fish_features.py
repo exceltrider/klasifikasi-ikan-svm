@@ -246,42 +246,121 @@ def align_and_crop_fish(bgr, mask, canvas_w=256, canvas_h=128):
     return canvas_bgr, (canvas_mask > 0)
 
 
-def _calculate_multidir_glcm(gray, mask, levels=GLCM_LEVELS):
-    # GLCM rata-rata 4 arah (0, 45, 90, 135 derajat) pada jarak 1 dan 2
+GLCM_MULTIDIR_OFFSETS = (
+    ((0, 1), "0° (d=1, Horizontal)"),
+    ((1, 0), "90° (d=1, Vertikal)"),
+    ((1, 1), "135° (d=1, Diagonal Utama)"),
+    ((1, -1), "45° (d=1, Anti-Diagonal)"),
+    ((0, 2), "0° (d=2, Horizontal)"),
+    ((2, 0), "90° (d=2, Vertikal)"),
+)
+
+
+def _glcm_stats_detailed(matrix):
+    i, j = np.indices(matrix.shape)
+    diff = np.abs(i - j)
+
+    contrast = float(np.sum(matrix * (diff ** 2)))
+    dissimilarity = float(np.sum(matrix * diff))
+    homogeneity = float(np.sum(matrix / (1.0 + diff ** 2)))
+
+    px = matrix.sum(axis=1)
+    py = matrix.sum(axis=0)
+    levels = np.arange(matrix.shape[0], dtype=np.float64)
+    mean_i = float(np.sum(levels * px))
+    mean_j = float(np.sum(levels * py))
+    var_i = float(max(0.0, np.sum(((levels - mean_i) ** 2) * px)))
+    var_j = float(max(0.0, np.sum(((levels - mean_j) ** 2) * py)))
+    std_i = float(np.sqrt(var_i))
+    std_j = float(np.sqrt(var_j))
+    covariance = float(np.sum(matrix * (i - mean_i) * (j - mean_j)))
+
+    if std_i > 0.0 and std_j > 0.0:
+        correlation = float(covariance / (std_i * std_j))
+    else:
+        correlation = 0.0
+
+    return {
+        "contrast": contrast,
+        "dissimilarity": dissimilarity,
+        "homogeneity": homogeneity,
+        "correlation": correlation,
+        "px": px,
+        "py": py,
+        "mean_i": mean_i,
+        "mean_j": mean_j,
+        "var_i": var_i,
+        "var_j": var_j,
+        "std_i": std_i,
+        "std_j": std_j,
+        "covariance": covariance,
+    }
+
+
+def _calculate_multidir_glcm_detailed(gray, mask, levels=GLCM_LEVELS):
+    # GLCM rata-rata 4 arah (0, 45, 90, 135 derajat) pada jarak 1 dan 2 dengan rincian per offset
     quantized = np.floor(gray.astype(np.float32) * levels / 256.0).astype(np.uint8)
     quantized = np.clip(quantized, 0, levels - 1)
 
-    offsets = [(0, 1), (1, 0), (1, 1), (1, -1), (0, 2), (2, 0)]
     total_mat = np.zeros((levels, levels), dtype=np.float64)
     h, w = quantized.shape
+    per_offset = []
 
-    for dy, dx in offsets:
+    for (dy, dx), label in GLCM_MULTIDIR_OFFSETS:
         y0_a, y1_a = max(0, -dy), min(h, h - dy)
         x0_a, x1_a = max(0, -dx), min(w, w - dx)
         y0_b, y1_b = y0_a + dy, y1_a + dy
         x0_b, x1_b = x0_a + dx, x1_a + dx
-        if y1_a <= y0_a or x1_a <= x0_a:
-            continue
 
-        valid = mask[y0_a:y1_a, x0_a:x1_a] & mask[y0_b:y1_b, x0_b:x1_b]
-        if not np.any(valid):
-            continue
-        a = quantized[y0_a:y1_a, x0_a:x1_a][valid].astype(np.int32)
-        b = quantized[y0_b:y1_b, x0_b:x1_b][valid].astype(np.int32)
-        mat = np.zeros((levels, levels), dtype=np.float64)
-        np.add.at(mat, (a, b), 1.0)
-        np.add.at(mat, (b, a), 1.0)
-        s = mat.sum()
-        if s > 0:
-            total_mat += mat / s
+        counts = np.zeros((levels, levels), dtype=np.int64)
+        norm = np.zeros((levels, levels), dtype=np.float64)
+        if y1_a > y0_a and x1_a > x0_a:
+            valid = mask[y0_a:y1_a, x0_a:x1_a] & mask[y0_b:y1_b, x0_b:x1_b]
+            if np.any(valid):
+                a = quantized[y0_a:y1_a, x0_a:x1_a][valid].astype(np.int32)
+                b = quantized[y0_b:y1_b, x0_b:x1_b][valid].astype(np.int32)
+                np.add.at(counts, (a, b), 1)
+                np.add.at(counts, (b, a), 1)
+                s = float(counts.sum())
+                if s > 0:
+                    norm = counts.astype(np.float64) / s
+                    total_mat += norm
 
-    s_all = total_mat.sum()
-    if s_all > 0:
-        total_mat /= s_all
-    return _glcm_stats_from_matrix(total_mat)
+        per_offset.append(
+            {
+                "dy": dy,
+                "dx": dx,
+                "label": label,
+                "counts": counts,
+                "total_pairs": int(counts.sum()),
+                "norm": norm,
+            }
+        )
+
+    s_all = float(total_mat.sum())
+    avg_mat = total_mat / s_all if s_all > 0 else total_mat.copy()
+    stats = _glcm_stats_detailed(avg_mat)
+    return {
+        "stats": stats,
+        "avg_matrix": avg_mat,
+        "per_offset": per_offset,
+        "quantized": quantized,
+    }
 
 
-def _calculate_hog_8bins(canvas_bgr, canvas_mask):
+def _calculate_multidir_glcm(gray, mask, levels=GLCM_LEVELS):
+    # GLCM rata-rata 4 arah (0, 45, 90, 135 derajat) pada jarak 1 dan 2
+    res = _calculate_multidir_glcm_detailed(gray, mask, levels=levels)
+    s = res["stats"]
+    return {
+        "contrast": s["contrast"],
+        "dissimilarity": s["dissimilarity"],
+        "homogeneity": s["homogeneity"],
+        "correlation": s["correlation"],
+    }
+
+
+def _calculate_hog_8bins_detailed(canvas_bgr, canvas_mask, sample_count=30):
     # HOG ringkas 8 bin arah gradien (0-180 derajat) dengan CLAHE agar tahan beda cahaya
     gray = cv2.cvtColor(canvas_bgr, cv2.COLOR_BGR2GRAY)
     clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(4, 4))
@@ -294,13 +373,140 @@ def _calculate_hog_8bins(canvas_bgr, canvas_mask):
     ang = np.degrees(np.arctan2(gy, gx)) % 180.0
 
     # Hitung histogram zona depan & belakang lalu gabungkan dan normalisasi L2
-    h_left, _ = np.histogram(ang[:, :64], bins=8, range=(0.0, 180.0), weights=mag[:, :64])
-    h_right, _ = np.histogram(ang[:, 64:], bins=8, range=(0.0, 180.0), weights=mag[:, 64:])
-    h_left = h_left / (float(np.linalg.norm(h_left)) + 1e-6)
-    h_right = h_right / (float(np.linalg.norm(h_right)) + 1e-6)
-    hog8 = h_left + h_right
-    hog8 = hog8 / (float(np.linalg.norm(hog8)) + 1e-6)
-    return hog8.astype(np.float64)
+    h_left_raw, bin_edges = np.histogram(ang[:, :64], bins=8, range=(0.0, 180.0), weights=mag[:, :64])
+    h_right_raw, _ = np.histogram(ang[:, 64:], bins=8, range=(0.0, 180.0), weights=mag[:, 64:])
+    norm_left = float(np.linalg.norm(h_left_raw))
+    norm_right = float(np.linalg.norm(h_right_raw))
+    h_left = h_left_raw / (norm_left + 1e-6)
+    h_right = h_right_raw / (norm_right + 1e-6)
+    hog_sum = h_left + h_right
+    norm_sum = float(np.linalg.norm(hog_sum))
+    hog8 = hog_sum / (norm_sum + 1e-6)
+
+    # Ambil 30 sampel piksel bergradien (mag > 1) merata untuk simulasi manual Sobel -> bin HOG
+    ys_g, xs_g = np.where(mag > 1.0)
+    sample_gradients = []
+    if ys_g.size > 0:
+        pick_idx = np.linspace(0, ys_g.size - 1, min(sample_count, ys_g.size), dtype=int)
+        for k_i, idx_p in enumerate(pick_idx, start=1):
+            y_p, x_p = int(ys_g[idx_p]), int(xs_g[idx_p])
+            gx_v, gy_v = float(gx[y_p, x_p]), float(gy[y_p, x_p])
+            mag_v = float(mag[y_p, x_p])
+            ang_v = float(ang[y_p, x_p])
+            bin_v = min(7, int(ang_v // 22.5))
+            sample_gradients.append(
+                {
+                    "id": k_i,
+                    "x": x_p,
+                    "y": y_p,
+                    "gx": gx_v,
+                    "gy": gy_v,
+                    "mag": mag_v,
+                    "ang": ang_v,
+                    "bin": bin_v,
+                    "zone": "Kiri (Depan)" if x_p < 64 else "Kanan (Belakang)",
+                }
+            )
+
+    return {
+        "hog8": hog8.astype(np.float64),
+        "bin_edges": bin_edges.astype(np.float64),
+        "h_left_raw": h_left_raw.astype(np.float64),
+        "h_right_raw": h_right_raw.astype(np.float64),
+        "norm_left": norm_left,
+        "norm_right": norm_right,
+        "h_left_norm": h_left.astype(np.float64),
+        "h_right_norm": h_right.astype(np.float64),
+        "hog_sum": hog_sum.astype(np.float64),
+        "norm_sum": norm_sum,
+        "sample_gradients": sample_gradients,
+    }
+
+
+def _calculate_hog_8bins(canvas_bgr, canvas_mask):
+    return _calculate_hog_8bins_detailed(canvas_bgr, canvas_mask)["hog8"]
+
+
+def extract_16_features_detailed(bgr, mask, sample_count=30):
+    # Ekstraksi 16 fitur utama beserta seluruh data perantara untuk pembuktian perhitungan manual Excel
+    if mask is None or not np.any(mask):
+        raise ValueError("Mask foreground kosong.")
+
+    canvas_bgr, canvas_mask = align_and_crop_fish(bgr, mask, 256, 128)
+
+    hsv = cv2.cvtColor(canvas_bgr, cv2.COLOR_BGR2HSV)
+    hsv_u8 = hsv[canvas_mask]
+    hsv_px = hsv_u8.astype(np.float64)
+    mean_h = float(np.mean(hsv_px[:, 0]))
+    mean_s = float(np.mean(hsv_px[:, 1]))
+    mean_v = float(np.mean(hsv_px[:, 2]))
+    std_v = float(np.std(hsv_px[:, 2], ddof=0))
+
+    hist_h = np.bincount(hsv_u8[:, 0], minlength=180).astype(np.int64)
+    hist_s = np.bincount(hsv_u8[:, 1], minlength=256).astype(np.int64)
+    hist_v = np.bincount(hsv_u8[:, 2], minlength=256).astype(np.int64)
+
+    gray_canon = cv2.cvtColor(canvas_bgr, cv2.COLOR_BGR2GRAY)
+    glcm_detail = _calculate_multidir_glcm_detailed(gray_canon, canvas_mask, levels=GLCM_LEVELS)
+    glcm = glcm_detail["stats"]
+    hog_detail = _calculate_hog_8bins_detailed(canvas_bgr, canvas_mask, sample_count=sample_count)
+    hog8 = hog_detail["hog8"]
+
+    # Ambil 30 sampel piksel foreground merata pada kanvas 256x128 untuk simulasi RGB -> HSV & Gray 8-level
+    ys_fg, xs_fg = np.where(canvas_mask)
+    pick_idx = np.linspace(0, ys_fg.size - 1, min(sample_count, ys_fg.size), dtype=int)
+    sample_pixels = []
+    for k_i, idx_p in enumerate(pick_idx, start=1):
+        y_p, x_p = int(ys_fg[idx_p]), int(xs_fg[idx_p])
+        b_v, g_v, r_v = [int(c) for c in canvas_bgr[y_p, x_p]]
+        h_v, s_v, v_v = [int(c) for c in hsv[y_p, x_p]]
+        gr_v = int(gray_canon[y_p, x_p])
+        ql_v = int(glcm_detail["quantized"][y_p, x_p])
+        sample_pixels.append(
+            {
+                "id": k_i,
+                "x": x_p,
+                "y": y_p,
+                "r": r_v,
+                "g": g_v,
+                "b": b_v,
+                "h_cv": h_v,
+                "s_cv": s_v,
+                "v_cv": v_v,
+                "gray_cv": gr_v,
+                "gray_level_8": ql_v,
+            }
+        )
+
+    feats = {
+        "mean_h": mean_h,
+        "mean_s": mean_s,
+        "mean_v": mean_v,
+        "std_v": std_v,
+        "glcm_contrast": glcm["contrast"],
+        "glcm_dissimilarity": glcm["dissimilarity"],
+        "glcm_homogeneity": glcm["homogeneity"],
+        "glcm_correlation": glcm["correlation"],
+        **{f"hog_{i}": float(hog8[i]) for i in range(8)},
+    }
+    vec = np.array([feats[name] for name in FEATURES_16_NAMES], dtype=np.float64)
+    return {
+        "features": feats,
+        "vector": vec,
+        "pixel_count": int(canvas_mask.sum()),
+        "details": {
+            "canvas_shape": (int(canvas_bgr.shape[0]), int(canvas_bgr.shape[1])),
+            "raw_shape": (int(bgr.shape[0]), int(bgr.shape[1])),
+            "raw_foreground_pixels": int(np.sum(mask)),
+            "canvas_foreground_pixels": int(canvas_mask.sum()),
+            "hist_h": hist_h,
+            "hist_s": hist_s,
+            "hist_v": hist_v,
+            "sample_pixels": sample_pixels,
+            "glcm": glcm_detail,
+            "hog": hog_detail,
+        },
+    }
 
 
 def extract_16_features_from_bgr_mask(bgr, mask):
@@ -514,3 +720,193 @@ def segment_fish_grabcut(bgr, roi=None, iterations=4):
         int(round(bh / scale)),
     )
     return full_mask, full_bbox
+
+
+def _mask_shape_stats(mask_bool):
+    m = mask_bool.astype(np.uint8)
+    h, w = m.shape
+    cnts, _ = cv2.findContours(m, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    if not cnts:
+        return 0.0, 1.0, 1.0, (0, 0, w, h)
+    cnt = max(cnts, key=cv2.contourArea)
+    area = cv2.contourArea(cnt)
+    bx, by, bw, bh = cv2.boundingRect(cnt)
+    (_, _), (rw, rh), _ = cv2.minAreaRect(cnt)
+    maj, mn = max(rw, rh), max(1.0, min(rw, rh))
+    return area / float(h * w), maj / mn, area / float(max(1, bw * bh)), (bx, by, bw, bh)
+
+
+def _pick_fish_contour_in_tray(fg_u8, tray_box):
+    sh, sw = fg_u8.shape[:2]
+    tx, ty, tw, th = tray_box
+    tcx, tcy = tx + tw * 0.5, ty + th * 0.5
+    tray_area = float(max(1, tw * th))
+
+    k_open = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+    k_close = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9))
+    cleaned = cv2.morphologyEx(fg_u8, cv2.MORPH_OPEN, k_open, iterations=1)
+    cleaned = cv2.morphologyEx(cleaned, cv2.MORPH_CLOSE, k_close, iterations=2)
+
+    cnts, _ = cv2.findContours(cleaned, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    best_cnt = None
+    best_score = -1.0
+    for cnt in cnts:
+        area = cv2.contourArea(cnt)
+        ratio = area / tray_area
+        if ratio < 0.03 or ratio > 0.62:
+            continue
+        M = cv2.moments(cnt)
+        if M["m00"] <= 0:
+            continue
+        cx = M["m10"] / M["m00"]
+        cy = M["m01"] / M["m00"]
+        dx = abs(cx - tcx) / max(1.0, tw * 0.5)
+        dy = abs(cy - tcy) / max(1.0, th * 0.5)
+        if dx > 0.68 or dy > 0.62:
+            continue
+        (_, _), (rw, rh), _ = cv2.minAreaRect(cnt)
+        elong = max(rw, rh) / max(1.0, min(rw, rh))
+        elong_bonus = min(2.2, max(0.6, elong / 2.2))
+        center_w = max(0.08, (1.0 - 0.55 * dx) * (1.0 - 0.85 * dy)) ** 2
+        score = ratio * center_w * elong_bonus
+        if score > best_score:
+            best_score = score
+            best_cnt = cnt
+
+    if best_cnt is None:
+        return None, None
+    out = np.zeros((sh, sw), dtype=np.uint8)
+    cv2.drawContours(out, [best_cnt], -1, 255, thickness=cv2.FILLED)
+    bx, by, bw, bh = cv2.boundingRect(best_cnt)
+    return out > 0, (int(bx), int(by), int(bw), int(bh))
+
+
+def segment_fish_smart(bgr, roi=None, alpha_mask=None, is_live=False):
+    # Satu pintu segmentasi otomatis: mendukung PNG alpha, ROI manual, kamera live, & deteksi nampan
+    h, w = bgr.shape[:2]
+    if alpha_mask is not None and np.any(alpha_mask):
+        ys, xs = np.where(alpha_mask)
+        return alpha_mask, (
+            int(xs.min()),
+            int(ys.min()),
+            int(xs.max() - xs.min() + 1),
+            int(ys.max() - ys.min() + 1),
+        )
+
+    if roi is not None:
+        return segment_fish_grabcut(bgr, roi=roi, iterations=5)
+
+    if is_live:
+        return segment_fish_fast_auto(bgr)
+
+    m1, b1 = segment_fish_grabcut(bgr, roi=None, iterations=4)
+    if m1 is None:
+        return None, None
+
+    area_r, aspect, rect_fill, (bx, by, bw, bh) = _mask_shape_stats(m1)
+    is_tray = (area_r > 0.30 and (aspect < 2.25 or rect_fill > 0.63)) or (area_r > 0.46)
+    if not is_tray:
+        return m1, b1
+
+    # Tahap 2: jika objek awal berupa nampan/alas kotak, pisahkan tubuh ikan di bagian tengah nampan
+    scale = min(1.0, 520.0 / float(max(h, w)))
+    small = (
+        cv2.resize(
+            bgr,
+            (max(32, int(round(w * scale))), max(32, int(round(h * scale)))),
+            interpolation=cv2.INTER_AREA,
+        )
+        if scale < 1.0
+        else bgr.copy()
+    )
+    sh, sw = small.shape[:2]
+    m1_s = cv2.resize(m1.astype(np.uint8), (sw, sh), interpolation=cv2.INTER_NEAREST) > 0
+
+    sx = max(0, int(round(bx * scale)))
+    sy = max(0, int(round(by * scale)))
+    sbw = min(sw - sx, max(16, int(round(bw * scale))))
+    sbh = min(sh - sy, max(16, int(round(bh * scale))))
+    sx2, sy2 = sx + sbw, sy + sbh
+
+    blur = cv2.GaussianBlur(small, (5, 5), 0)
+    lab = cv2.cvtColor(blur, cv2.COLOR_BGR2LAB).astype(np.float32)
+
+    if sbw >= sbh:
+        wy, wx = max(6, int(sbh * 0.20)), max(3, int(sbw * 0.04))
+        floor_box = (sx + wx, sy + wy, sx2 - wx, sy2 - wy)
+        b_band = max(5, int(sbh * 0.14))
+        bg_sample = np.zeros((sh, sw), dtype=bool)
+        bg_sample[sy + wy : sy + wy + b_band, sx + int(sbw * 0.12) : sx2 - int(sbw * 0.12)] = True
+        bg_sample[sy2 - wy - b_band : sy2 - wy, sx + int(sbw * 0.12) : sx2 - int(sbw * 0.12)] = True
+        core_box = (
+            sx + int(sbw * 0.12),
+            sy + int(sbh * 0.34),
+            sx2 - int(sbw * 0.12),
+            sy2 - int(sbh * 0.34),
+        )
+    else:
+        wx, wy = max(6, int(sbw * 0.20)), max(3, int(sbh * 0.04))
+        floor_box = (sx + wx, sy + wy, sx2 - wx, sy2 - wy)
+        b_band = max(5, int(sbw * 0.14))
+        bg_sample = np.zeros((sh, sw), dtype=bool)
+        bg_sample[sy + int(sbh * 0.12) : sy2 - int(sbh * 0.12), sx + wx : sx + wx + b_band] = True
+        bg_sample[sy + int(sbh * 0.12) : sy2 - int(sbh * 0.12), sx2 - wx - b_band : sx2 - wx] = True
+        core_box = (
+            sx + int(sbw * 0.34),
+            sy + int(sbh * 0.12),
+            sx2 - int(sbw * 0.34),
+            sy2 - int(sbh * 0.12),
+        )
+
+    bg_sample &= m1_s
+    fx1, fy1, fx2, fy2 = floor_box
+    floor_mask = np.zeros((sh, sw), dtype=bool)
+    floor_mask[max(0, fy1) : min(sh, fy2), max(0, fx1) : min(sw, fx2)] = True
+    floor_mask &= m1_s
+    if int(floor_mask.sum()) < 80:
+        return m1, b1
+
+    cx1, cy1, cx2, cy2 = core_box
+    core_mask = np.zeros((sh, sw), dtype=bool)
+    core_mask[max(0, cy1) : min(sh, cy2), max(0, cx1) : min(sw, cx2)] = True
+    core_mask &= floor_mask
+
+    bg_px = lab[bg_sample] if int(bg_sample.sum()) >= 30 else lab[floor_mask]
+    bg_med = np.median(bg_px, axis=0)
+    bg_mad = np.median(np.abs(bg_px - bg_med), axis=0) + 5.0
+    delta = lab - bg_med
+    dark_bonus = np.clip((bg_med[0] - lab[:, :, 0]) / 22.0, 0.0, 2.5)
+    dist = np.sqrt(
+        (delta[:, :, 0] / max(bg_mad[0] * 1.25, 8.0)) ** 2
+        + (delta[:, :, 1] / max(bg_mad[1] * 1.05, 5.5)) ** 2
+        + (delta[:, :, 2] / max(bg_mad[2] * 1.05, 5.5)) ** 2
+    ) + 0.45 * dark_bonus
+
+    d_floor = dist[floor_mask]
+    t_pr_fg = float(np.percentile(d_floor, 64))
+    t_fg = float(np.percentile(dist[core_mask], 64)) if np.any(core_mask) else float(np.percentile(d_floor, 82))
+
+    gc_mask = np.full((sh, sw), cv2.GC_BGD, dtype=np.uint8)
+    gc_mask[floor_mask] = cv2.GC_PR_BGD
+    gc_mask[bg_sample & (dist < t_pr_fg)] = cv2.GC_BGD
+    gc_mask[floor_mask & (dist >= max(1.25, t_pr_fg))] = cv2.GC_PR_FGD
+    gc_mask[core_mask & (dist >= max(1.65, t_fg))] = cv2.GC_FGD
+
+    bgd_model = np.zeros((1, 65), dtype=np.float64)
+    fgd_model = np.zeros((1, 65), dtype=np.float64)
+    try:
+        cv2.grabCut(small, gc_mask, None, bgd_model, fgd_model, 5, cv2.GC_INIT_WITH_MASK)
+        fg_u8 = np.where((gc_mask == cv2.GC_FGD) | (gc_mask == cv2.GC_PR_FGD), 255, 0).astype(np.uint8)
+        m2_s, b2_s = _pick_fish_contour_in_tray(fg_u8, (sx, sy, sbw, sbh))
+        if m2_s is not None:
+            full_m = cv2.resize(m2_s.astype(np.uint8), (w, h), interpolation=cv2.INTER_NEAREST).astype(bool)
+            bx2, by2, bw2, bh2 = b2_s
+            return full_m, (
+                int(round(bx2 / scale)),
+                int(round(by2 / scale)),
+                int(round(bw2 / scale)),
+                int(round(bh2 / scale)),
+            )
+    except cv2.error:
+        pass
+    return m1, b1

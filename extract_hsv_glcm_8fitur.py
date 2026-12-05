@@ -4,6 +4,7 @@ import csv
 from pathlib import Path
 import numpy as np
 from openpyxl import Workbook
+from openpyxl.chart import BarChart, Reference
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
@@ -683,6 +684,52 @@ def build_excel_with_formulas(records, errors):
     for col_i, width in enumerate([20, 14, 14, 14, 14, 14, 14, 16, 15, 14], 1):
         summary_ws.column_dimensions[get_column_letter(col_i)].width = width
     summary_ws.freeze_panes = "A2"
+
+    # Grafik asli Excel 1: Jumlah Sampel per Kelas (terhubung ke rumus COUNTIF)
+    ch_cnt = BarChart()
+    ch_cnt.type = "col"
+    ch_cnt.style = 10
+    ch_cnt.title = "Jumlah Citra Ikan per Kelas (Rumus COUNTIF)"
+    ch_cnt.y_axis.title = "Jumlah Citra"
+    ch_cnt.x_axis.title = "Kelas Ikan"
+    ch_cnt.width = 14
+    ch_cnt.height = 9
+    data_cnt = Reference(summary_ws, min_col=2, min_row=1, max_row=4)
+    cats_cnt = Reference(summary_ws, min_col=1, min_row=2, max_row=4)
+    ch_cnt.add_data(data_cnt, titles_from_data=True)
+    ch_cnt.set_categories(cats_cnt)
+    ch_cnt.legend = None
+    summary_ws.add_chart(ch_cnt, "A8")
+
+    # Grafik asli Excel 2: Rata-rata Fitur Warna HSV per Kelas (terhubung ke rumus AVERAGEIF)
+    ch_hsv = BarChart()
+    ch_hsv.type = "col"
+    ch_hsv.grouping = "clustered"
+    ch_hsv.style = 11
+    ch_hsv.title = "Rata-Rata 4 Fitur Warna HSV per Kelas (Rumus AVERAGEIF)"
+    ch_hsv.y_axis.title = "Nilai Rata-Rata"
+    ch_hsv.x_axis.title = "Kelas Ikan"
+    ch_hsv.width = 17
+    ch_hsv.height = 9
+    data_hsv = Reference(summary_ws, min_col=3, max_col=6, min_row=1, max_row=4)
+    ch_hsv.add_data(data_hsv, titles_from_data=True)
+    ch_hsv.set_categories(cats_cnt)
+    summary_ws.add_chart(ch_hsv, "E8")
+
+    # Grafik asli Excel 3: Rata-rata Fitur Tekstur GLCM per Kelas (terhubung ke rumus AVERAGEIF)
+    ch_glcm = BarChart()
+    ch_glcm.type = "col"
+    ch_glcm.grouping = "clustered"
+    ch_glcm.style = 12
+    ch_glcm.title = "Rata-Rata 4 Fitur Tekstur GLCM per Kelas (Rumus AVERAGEIF)"
+    ch_glcm.y_axis.title = "Nilai Rata-Rata"
+    ch_glcm.x_axis.title = "Kelas Ikan"
+    ch_glcm.width = 17
+    ch_glcm.height = 9
+    data_glcm = Reference(summary_ws, min_col=7, max_col=10, min_row=1, max_row=4)
+    ch_glcm.add_data(data_glcm, titles_from_data=True)
+    ch_glcm.set_categories(cats_cnt)
+    summary_ws.add_chart(ch_glcm, "E27")
 
     # Sheet 5: Visual 8x8 step-by-step manual simulation for 1 fish
     build_manual_simulation_sheet(wb, records[sample_idx], sample_idx + 2)

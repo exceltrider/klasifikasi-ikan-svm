@@ -1,31 +1,28 @@
-# Aplikasi desktop deteksi dan klasifikasi ikan patin, gabus, dan lele (SVM 16 fitur)
+# Aplikasi desktop klasifikasi citra ikan air tawar berbasis SVM (16 fitur)
 
 from collections import deque
 import csv
 import ctypes
 from datetime import datetime
 from pathlib import Path
-import random
-import threading
 import time
 import tkinter as tk
+import tkinter.font as tkfont
 from tkinter import filedialog, messagebox, ttk
 import cv2
 import numpy as np
-from PIL import Image, ImageTk
+from PIL import Image, ImageDraw, ImageFont, ImageTk
 
 from fish_features import (
     CLASS_NAMES,
     extract_16_features_from_bgr_mask,
     extract_features_from_bgr_mask,
     resize_longest_side,
-    segment_fish_background_diff,
-    segment_fish_fast_auto,
-    segment_fish_grabcut,
+    segment_fish_smart,
 )
 from svm_core import MultiClassSVM
 
-# Aktifkan rendering HiDPI Windows agar font tampil tajam
+# Aktifkan rendering HiDPI Windows agar tipografi tampil tajam
 try:
     ctypes.windll.shcore.SetProcessDpiAwareness(1)
 except Exception:
@@ -34,100 +31,116 @@ except Exception:
 PROJECT_DIR = Path(__file__).resolve().parent
 MODEL_PATH = PROJECT_DIR / "models" / "svm_fish_model.json"
 CAPTURE_DIR = PROJECT_DIR / "hasil" / "tangkapan_kamera"
-DATASET_RAW_DIR = PROJECT_DIR / "dataset"
-DATASET_SAM_DIR = PROJECT_DIR / "dataset_sam_compressed"
+FONTS_DIR = PROJECT_DIR / "assets" / "fonts"
 
-# Minimalist Obsidian / Zinc Palette
-BG_APP = "#0C0F14"
-BG_SURFACE = "#131720"
-BG_ELEVATED = "#1A202C"
-BG_HOVER = "#232B3A"
-BG_INPUT = "#0E1218"
-BORDER = "#1F2633"
-BORDER_SUBTLE = "#19202C"
 
-TEXT_MAIN = "#F1F5F9"
-TEXT_SEC = "#94A3B8"
-TEXT_DIM = "#64748B"
+def _register_custom_fonts():
+    # Daftarkan berkas font lokal (.ttf/.otf) ke sesi Windows GDI saat aplikasi dibuka
+    if not FONTS_DIR.exists():
+        return
+    try:
+        gdi32 = ctypes.windll.gdi32
+        for fp in sorted(FONTS_DIR.iterdir()):
+            if fp.suffix.lower() in {".ttf", ".otf"}:
+                gdi32.AddFontResourceExW(str(fp), 0x10, 0)
+    except Exception:
+        pass
 
-PRIMARY_BG = "#F8FAFC"
-PRIMARY_HOVER = "#E2E8F0"
-PRIMARY_FG = "#0C0F14"
+
+_register_custom_fonts()
+
+# Palet Minimalis Editorial Putih-Hitam (terinspirasi lembar spesifikasi arsitektural)
+BG_PAGE = "#FFFFFF"
+BG_STAGE = "#F2F2EE"
+BG_CELL_ALT = "#F8F8F6"
+BG_HOVER = "#EAEAE4"
+
+INK = "#111111"
+INK_HOVER = "#27272A"
+TEXT_BODY = "#27272A"
+TEXT_MUTED = "#71717A"
+BORDER_STRONG = "#18181B"
+BORDER_LIGHT = "#D4D4D0"
 
 DANGER_BG = "#DC2626"
-DANGER_HOVER = "#EF4444"
+DANGER_HOVER = "#B91C1C"
 
-ACCENT_SKY = "#38BDF8"
-ACCENT_AMBER = "#F59E0B"
-ACCENT_EMERALD = "#10B981"
-
-# Typography (Windows 11 Fluent / Modern Sans + Mono)
-FONT_DISPLAY = "Segoe UI Variable Display"
-FONT_UI = "Segoe UI Variable Text"
-FONT_MONO = "Cascadia Mono"
+# Default sebelum resolusi dinamis di Tk
+FONT_DISPLAY = "Alte Haas Grotesk"
+FONT_SANS = "General Sans"
+FONT_MONO = "General Sans"
 
 FISH_INFO = {
     "patin": {
         "display": "Ikan Patin",
         "latin": "Pangasius hypophthalmus",
-        "color": ACCENT_SKY,
-        "bgr": (248, 189, 56),
+        "taxonomy": "Ikan Air Tawar  ·  Famili Pangasiidae",
+        "accent": "#1D4ED8",
+        "bgr": (216, 78, 29),
+        "description": (
+            "Ikan air tawar konsumsi bertubuh agak pipih memanjang tanpa sisik dengan kepala "
+            "relatif kecil, mulut terletak agak di bawah, dan ekor bercagak dua yang simetris."
+        ),
+        "distinction": (
+            "Pembeda dari Gabus & Lele: memiliki kontras warna paling mencolok antara punggung "
+            "kelabu kebiruan dan perut putih keperakan yang cerah (Mean V & Std V tertinggi), "
+            "permukaan kulit paling mulus seragam (korelasi GLCM ~0,95), serta profil tubuh tengah lebih lebar."
+        ),
     },
     "gabus": {
         "display": "Ikan Gabus",
         "latin": "Channa striata",
-        "color": ACCENT_AMBER,
-        "bgr": (11, 158, 245),
+        "taxonomy": "Ikan Air Tawar  ·  Famili Channidae",
+        "accent": "#D97706",
+        "bgr": (6, 119, 217),
+        "description": (
+            "Ikan predator air tawar bertubuh silindris memanjang dengan kepala agak pipih "
+            "menyerupai kepala ular (snakehead), bersisik besar kasar, dan sirip ekor membulat."
+        ),
+        "distinction": (
+            "Pembeda dari Patin & Lele: kulitnya bersisik kasar dengan pola bercak gelap menyerupai "
+            "belang/batik di sepanjang sisi tubuh sehingga menghasilkan kejenuhan warna tertinggi "
+            "(Mean S ~52,5) dan nilai korelasi tekstur paling rendah (~0,74)."
+        ),
     },
     "lele": {
         "display": "Ikan Lele",
         "latin": "Clarias gariepinus",
-        "color": ACCENT_EMERALD,
-        "bgr": (129, 185, 16),
+        "taxonomy": "Ikan Air Tawar  ·  Famili Clariidae",
+        "accent": "#047857",
+        "bgr": (87, 120, 4),
+        "description": (
+            "Ikan air tawar nokturnal berkulit licin berlendir tanpa sisik dengan kepala pipih "
+            "bertulang keras, tubuh memanjang, dan empat pasang kumis peraba (barbel) di sekitar mulut."
+        ),
+        "distinction": (
+            "Pembeda dari Patin & Gabus: warna kulit kelabu gelap hingga kehitaman yang merata tanpa "
+            "perut perak maupun corak sisik (nilai Mean Hue tertinggi ~95,9), serta sirip punggung "
+            "dan sirip dubur memanjang hampir menyatu hingga pangkal ekor."
+        ),
     },
 }
 
 CORE_METRICS = [
-    ("mean_h", "Mean H", "{:.1f}"),
-    ("mean_s", "Mean S", "{:.1f}"),
-    ("mean_v", "Mean V", "{:.1f}"),
-    ("std_v", "Std V", "{:.1f}"),
-    ("glcm_contrast", "Contrast", "{:.4f}"),
-    ("glcm_dissimilarity", "Dissimilarity", "{:.4f}"),
-    ("glcm_homogeneity", "Homogeneity", "{:.4f}"),
-    ("glcm_correlation", "Correlation", "{:.4f}"),
+    ("mean_h", "Mean Hue (H)", "{:.2f}"),
+    ("mean_s", "Mean Saturation (S)", "{:.2f}"),
+    ("mean_v", "Mean Value (V)", "{:.2f}"),
+    ("std_v", "Std Value (V)", "{:.2f}"),
+    ("glcm_contrast", "GLCM Contrast", "{:.4f}"),
+    ("glcm_dissimilarity", "GLCM Dissimilarity", "{:.4f}"),
+    ("glcm_homogeneity", "GLCM Homogeneity", "{:.4f}"),
+    ("glcm_correlation", "GLCM Correlation", "{:.4f}"),
 ]
 
 
-def short_name(text, max_len=40):
+def short_name(text, max_len=36):
     return text if len(text) <= max_len else text[: max_len - 3] + "..."
 
 
-class MinimalButton(tk.Button):
-    """Clean flat minimalist button with smooth hover highlight."""
-
-    def __init__(self, master, text, command, variant="secondary", padx=12, pady=6, font_size=9):
-        if variant == "primary":
-            self._bg = PRIMARY_BG
-            self._hover = PRIMARY_HOVER
-            self._fg = PRIMARY_FG
-            self._bd_color = PRIMARY_BG
-        elif variant == "danger":
-            self._bg = DANGER_BG
-            self._hover = DANGER_HOVER
-            self._fg = "#FFFFFF"
-            self._bd_color = DANGER_BG
-        elif variant == "ghost":
-            self._bg = BG_SURFACE
-            self._hover = BG_ELEVATED
-            self._fg = TEXT_SEC
-            self._bd_color = BORDER
-        else:
-            self._bg = BG_ELEVATED
-            self._hover = BG_HOVER
-            self._fg = TEXT_MAIN
-            self._bd_color = BORDER
-
+class CleanButton(tk.Button):
+    # Tombol kotak tegas bergaya editorial (hitam solid atau putih bergaris tepi 1px)
+    def __init__(self, master, text, command, variant="outline", padx=14, pady=6, font_size=8):
+        self._apply_palette(variant)
         super().__init__(
             master,
             text=text,
@@ -139,39 +152,38 @@ class MinimalButton(tk.Button):
             relief=tk.FLAT,
             bd=0,
             highlightthickness=1,
-            highlightbackground=self._bd_color,
-            highlightcolor=self._bd_color,
+            highlightbackground=self._bd,
+            highlightcolor=self._bd,
             cursor="hand2",
-            font=(FONT_UI, font_size, "bold" if variant in ("primary", "danger") else "normal"),
+            font=(FONT_DISPLAY, font_size, "bold"),
             padx=padx,
             pady=pady,
         )
-        self.bind("<Enter>", lambda _e: self._set_hover(True))
-        self.bind("<Leave>", lambda _e: self._set_hover(False))
+        self.bind("<Enter>", lambda _e: self._on_hover(True))
+        self.bind("<Leave>", lambda _e: self._on_hover(False))
+
+    def _apply_palette(self, variant):
+        if variant == "primary":
+            self._bg, self._hover, self._fg, self._bd = INK, INK_HOVER, "#FFFFFF", INK
+        elif variant == "danger":
+            self._bg, self._hover, self._fg, self._bd = DANGER_BG, DANGER_HOVER, "#FFFFFF", DANGER_BG
+        else:
+            self._bg, self._hover, self._fg, self._bd = BG_PAGE, BG_HOVER, INK, BORDER_STRONG
 
     def set_variant(self, variant, text=None):
-        if variant == "primary":
-            self._bg, self._hover, self._fg, self._bd_color = PRIMARY_BG, PRIMARY_HOVER, PRIMARY_FG, PRIMARY_BG
-            weight = "bold"
-        elif variant == "danger":
-            self._bg, self._hover, self._fg, self._bd_color = DANGER_BG, DANGER_HOVER, "#FFFFFF", DANGER_BG
-            weight = "bold"
-        else:
-            self._bg, self._hover, self._fg, self._bd_color = BG_ELEVATED, BG_HOVER, TEXT_MAIN, BORDER
-            weight = "normal"
+        self._apply_palette(variant)
         cfg = {
             "bg": self._bg,
             "fg": self._fg,
             "activebackground": self._hover,
             "activeforeground": self._fg,
-            "highlightbackground": self._bd_color,
-            "font": (FONT_UI, 9, weight),
+            "highlightbackground": self._bd,
         }
         if text is not None:
             cfg["text"] = text
         self.config(**cfg)
 
-    def _set_hover(self, hovering):
+    def _on_hover(self, hovering):
         if str(self["state"]) == tk.DISABLED:
             return
         self.config(bg=self._hover if hovering else self._bg)
@@ -179,45 +191,49 @@ class MinimalButton(tk.Button):
 
 class FishDetectorApp:
     def __init__(self, root):
+        global FONT_DISPLAY, FONT_SANS, FONT_MONO
         self.root = root
-        self.root.title("Klasifikasi Ikan Air Tawar — SVM")
-        self.root.configure(bg=BG_APP)
-        self.root.geometry("1280x760")
-        self.root.minsize(1060, 660)
+        self.root.title("Klasifikasi Citra Ikan — SVM")
+        self.root.configure(bg=BG_PAGE)
+        self.root.geometry("1320x800")
+        self.root.minsize(1100, 700)
+
+        # Resolusi otomatis font Alte Haas Grotesk & General Sans yang tersedia
+        avail = set(tkfont.families(self.root))
+        FONT_DISPLAY = "Alte Haas Grotesk" if "Alte Haas Grotesk" in avail else "Segoe UI"
+        FONT_SANS = "General Sans" if "General Sans" in avail else FONT_DISPLAY
+        FONT_MONO = "General Sans Medium" if "General Sans Medium" in avail else FONT_SANS
+
+        bold_ttf = FONTS_DIR / "AlteHaasGroteskBold.ttf"
+        self._pil_badge_font = (
+            ImageFont.truetype(str(bold_ttf), 15) if bold_ttf.exists() else ImageFont.load_default()
+        )
 
         self._configure_ttk_styles()
 
-        # Model & runtime state
         self.model = None
         self.feature_version = "hsv_glcm_hog_16"
         self.cap = None
         self.camera_running = False
         self.camera_index_var = tk.IntVar(value=0)
-        self.seg_mode_var = tk.StringVar(value="auto")
-        self.show_mask_var = tk.BooleanVar(value=True)
-        self.mirror_cam_var = tk.BooleanVar(value=False)
 
-        self.bg_frame = None
         self.current_raw_bgr = None
         self.current_alpha_mask = None
         self.current_annotated_bgr = None
-        self.current_source_name = "Belum ada input"
+        self.current_source_name = "Belum ada citra"
         self.prob_history = deque(maxlen=5)
         self.detection_log = []
         self.last_fps_time = time.time()
-        self.fps_value = 0.0
         self.frame_counter = 0
 
         self.display_photo = None
         self.img_transform = (0, 0, 1.0, 1.0)
         self.roi_start = None
         self.roi_rect_id = None
-        self.mode_buttons = {}
 
         self._load_or_train_model()
         self._build_ui()
-        self._update_model_badge()
-        self._sync_mode_pills()
+        self._update_header_specs()
         self._draw_welcome_canvas()
 
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
@@ -229,20 +245,20 @@ class FishDetectorApp:
         except Exception:
             pass
         style.configure(
-            "Minimal.TCombobox",
-            fieldbackground=BG_ELEVATED,
-            background=BG_ELEVATED,
-            foreground=TEXT_MAIN,
-            bordercolor=BORDER,
-            arrowcolor=TEXT_SEC,
-            lightcolor=BG_ELEVATED,
-            darkcolor=BG_ELEVATED,
+            "Clean.TCombobox",
+            fieldbackground=BG_PAGE,
+            background=BG_PAGE,
+            foreground=INK,
+            bordercolor=BORDER_STRONG,
+            arrowcolor=INK,
+            lightcolor=BG_PAGE,
+            darkcolor=BG_PAGE,
             padding=4,
         )
         style.map(
-            "Minimal.TCombobox",
-            fieldbackground=[("readonly", BG_ELEVATED)],
-            foreground=[("readonly", TEXT_MAIN)],
+            "Clean.TCombobox",
+            fieldbackground=[("readonly", BG_PAGE)],
+            foreground=[("readonly", INK)],
         )
 
     def _load_or_train_model(self):
@@ -255,244 +271,246 @@ class FishDetectorApp:
         self.feature_version = meta.get("feature_version", "baseline_8")
 
     def _build_ui(self):
-        # ---------- Minimalist Top Bar ----------
-        topbar = tk.Frame(self.root, bg=BG_APP, height=54, padx=20)
-        topbar.pack(fill=tk.X, side=tk.TOP)
-        topbar.pack_propagate(False)
+        # ==================== HEADER EDITORIAL (Tanpa Nama Ikan di Kiri Atas) ====================
+        header = tk.Frame(self.root, bg=BG_PAGE, padx=26, pady=14)
+        header.pack(fill=tk.X, side=tk.TOP)
 
-        brand = tk.Frame(topbar, bg=BG_APP)
-        brand.pack(side=tk.LEFT, fill=tk.Y)
+        # Kiri: Kotak Monogram Tegas + Judul Utama Serif Bersih
+        brand = tk.Frame(header, bg=BG_PAGE)
+        brand.pack(side=tk.LEFT)
+
+        mark = tk.Label(
+            brand,
+            text="SVM",
+            font=(FONT_DISPLAY, 10, "bold"),
+            fg="#FFFFFF",
+            bg=INK,
+            padx=9,
+            pady=4,
+        )
+        mark.pack(side=tk.LEFT, padx=(0, 12))
+
         tk.Label(
             brand,
-            text="Klasifikasi Ikan SVM",
-            font=(FONT_DISPLAY, 14, "bold"),
-            fg=TEXT_MAIN,
-            bg=BG_APP,
-        ).pack(side=tk.LEFT, pady=12)
-        tk.Label(
-            brand,
-            text="·  Patin · Gabus · Lele",
-            font=(FONT_UI, 9),
-            fg=TEXT_DIM,
-            bg=BG_APP,
-            padx=8,
-        ).pack(side=tk.LEFT, pady=14)
+            text="Klasifikasi Citra Ikan",
+            font=(FONT_DISPLAY, 18, "bold"),
+            fg=INK,
+            bg=BG_PAGE,
+        ).pack(side=tk.LEFT)
 
-        self.badge_model = tk.Label(
-            topbar,
-            text="16 Fitur · SVM RBF",
-            font=(FONT_MONO, 8),
-            fg=TEXT_SEC,
-            bg=BG_SURFACE,
-            padx=12,
-            pady=5,
-            highlightthickness=1,
-            highlightbackground=BORDER,
+        # Kanan: Kolom Spesifikasi Ringkas ala Datasheet Kettal
+        specs = tk.Frame(header, bg=BG_PAGE)
+        specs.pack(side=tk.RIGHT)
+
+        self.lbl_spec_algo = self._make_header_spec(specs, "Algoritma", "SVM Kernel RBF")
+        self.lbl_spec_feat = self._make_header_spec(specs, "Ekstraksi", "16 Fitur (HSV · GLCM · HOG)")
+        self.lbl_spec_cv = self._make_header_spec(specs, "Validasi 5-Fold", "98,82%", last=True)
+
+        tk.Frame(self.root, bg=BORDER_STRONG, height=1).pack(fill=tk.X)
+
+        # ==================== WORKSPACE 2 KOLOM ====================
+        body = tk.Frame(self.root, bg=BG_PAGE, padx=26, pady=18)
+        body.pack(fill=tk.BOTH, expand=True)
+        body.grid_columnconfigure(0, weight=13, minsize=640)
+        body.grid_columnconfigure(1, weight=9, minsize=430)
+        body.grid_rowconfigure(0, weight=1)
+
+        # -------------------- KOLOM KIRI: PANGGUNG CITRA & TOMBOL BERSIH --------------------
+        left = tk.Frame(body, bg=BG_PAGE)
+        left.grid(row=0, column=0, sticky="nsew", padx=(0, 20))
+
+        stage_frame = tk.Frame(
+            left, bg=BG_PAGE, highlightthickness=1, highlightbackground=BORDER_STRONG
         )
-        self.badge_model.pack(side=tk.RIGHT, pady=12)
+        stage_frame.pack(fill=tk.BOTH, expand=True)
 
-        # Hairline divider
-        tk.Frame(self.root, bg=BORDER, height=1).pack(fill=tk.X)
-
-        # ---------- Main 2-Column Workspace ----------
-        main = tk.Frame(self.root, bg=BG_APP, padx=20, pady=16)
-        main.pack(fill=tk.BOTH, expand=True)
-        main.grid_columnconfigure(0, weight=7, minsize=680)
-        main.grid_columnconfigure(1, weight=3, minsize=340)
-        main.grid_rowconfigure(0, weight=1)
-
-        # ===== LEFT: Clean Viewport + Minimal Toolbar =====
-        left = tk.Frame(main, bg=BG_APP)
-        left.grid(row=0, column=0, sticky="nsew", padx=(0, 16))
-
-        vp_frame = tk.Frame(
-            left, bg=BG_SURFACE, highlightthickness=1, highlightbackground=BORDER
-        )
-        vp_frame.pack(fill=tk.BOTH, expand=True)
-
-        vp_bar = tk.Frame(vp_frame, bg=BG_SURFACE, padx=14, pady=9)
-        vp_bar.pack(fill=tk.X)
+        # Baris info sumber citra
+        stage_top = tk.Frame(stage_frame, bg=BG_PAGE, padx=14, pady=8)
+        stage_top.pack(fill=tk.X)
         self.lbl_source = tk.Label(
-            vp_bar,
-            text="Belum ada sumber aktif",
-            font=(FONT_UI, 9),
-            fg=TEXT_SEC,
-            bg=BG_SURFACE,
+            stage_top,
+            text="SUMBER CITRA  —  Belum ada input",
+            font=(FONT_SANS, 8, "bold"),
+            fg=TEXT_BODY,
+            bg=BG_PAGE,
             anchor="w",
         )
         self.lbl_source.pack(side=tk.LEFT, fill=tk.X, expand=True)
-        self.lbl_fps = tk.Label(
-            vp_bar,
-            text="Siap",
+
+        self.lbl_status = tk.Label(
+            stage_top,
+            text="Segmentasi Otomatis Aktif",
             font=(FONT_MONO, 8),
-            fg=TEXT_DIM,
-            bg=BG_SURFACE,
+            fg=TEXT_MUTED,
+            bg=BG_PAGE,
             anchor="e",
         )
-        self.lbl_fps.pack(side=tk.RIGHT, padx=(10, 0))
+        self.lbl_status.pack(side=tk.RIGHT)
 
-        tk.Frame(vp_frame, bg=BORDER_SUBTLE, height=1).pack(fill=tk.X)
+        tk.Frame(stage_frame, bg=BORDER_LIGHT, height=1).pack(fill=tk.X)
 
         self.canvas = tk.Canvas(
-            vp_frame,
-            bg="#080A0E",
+            stage_frame,
+            bg=BG_STAGE,
             highlightthickness=0,
             cursor="crosshair",
         )
-        self.canvas.pack(fill=tk.BOTH, expand=True, padx=10, pady=10)
+        self.canvas.pack(fill=tk.BOTH, expand=True, padx=14, pady=14)
         self.canvas.bind("<ButtonPress-1>", self._on_roi_press)
         self.canvas.bind("<B1-Motion>", self._on_roi_drag)
         self.canvas.bind("<ButtonRelease-1>", self._on_roi_release)
         self.canvas.bind("<Configure>", self._on_canvas_resize)
 
-        # Minimal bottom controls bar (clean surface card)
-        ctrl = tk.Frame(
-            left, bg=BG_SURFACE, highlightthickness=1, highlightbackground=BORDER, padx=14, pady=11
-        )
+        # Baris kontrol bawah yang rapi & ringkas (1 baris, tanpa mode/checkbox berlebih)
+        ctrl = tk.Frame(left, bg=BG_PAGE)
         ctrl.pack(fill=tk.X, pady=(12, 0))
 
-        row_actions = tk.Frame(ctrl, bg=BG_SURFACE)
-        row_actions.pack(fill=tk.X)
+        CleanButton(
+            ctrl, "UPLOAD CITRA", self.upload_image, variant="primary", padx=18, pady=7
+        ).pack(side=tk.LEFT, padx=(0, 8))
 
-        self.btn_camera = MinimalButton(
-            row_actions, "●  Mulai Kamera", self.toggle_camera, variant="primary", padx=15, pady=6
+        self.btn_camera = CleanButton(
+            ctrl, "MULAI KAMERA", self.toggle_camera, variant="outline", padx=14, pady=7
         )
         self.btn_camera.pack(side=tk.LEFT, padx=(0, 8))
 
-        MinimalButton(row_actions, "Tangkap", self.capture_and_grabcut).pack(side=tk.LEFT, padx=3)
-        MinimalButton(row_actions, "Set BG", self.calibrate_background).pack(side=tk.LEFT, padx=3)
-        MinimalButton(row_actions, "Upload Foto", self.upload_image).pack(side=tk.LEFT, padx=3)
-        MinimalButton(row_actions, "Tes Acak", self.test_random_dataset).pack(side=tk.LEFT, padx=3)
-        MinimalButton(row_actions, "Simpan", self.save_snapshot, variant="ghost").pack(side=tk.RIGHT)
-
-        tk.Frame(ctrl, bg=BORDER_SUBTLE, height=1).pack(fill=tk.X, pady=9)
-
-        row_opts = tk.Frame(ctrl, bg=BG_SURFACE)
-        row_opts.pack(fill=tk.X)
+        CleanButton(
+            ctrl, "TANGKAP FRAME", self.capture_frame, variant="outline", padx=14, pady=7
+        ).pack(side=tk.LEFT, padx=(0, 14))
 
         tk.Label(
-            row_opts, text="Kamera", font=(FONT_UI, 8), fg=TEXT_DIM, bg=BG_SURFACE
-        ).pack(side=tk.LEFT, padx=(0, 6))
+            ctrl, text="Kamera:", font=(FONT_SANS, 8), fg=TEXT_MUTED, bg=BG_PAGE
+        ).pack(side=tk.LEFT, padx=(0, 5))
+
         cam_box = ttk.Combobox(
-            row_opts,
+            ctrl,
             textvariable=self.camera_index_var,
             values=[0, 1, 2],
             width=3,
             state="readonly",
-            style="Minimal.TCombobox",
+            style="Clean.TCombobox",
             font=(FONT_MONO, 8),
         )
-        cam_box.pack(side=tk.LEFT, padx=(0, 14))
+        cam_box.pack(side=tk.LEFT)
 
-        tk.Label(
-            row_opts, text="Segmentasi", font=(FONT_UI, 8), fg=TEXT_DIM, bg=BG_SURFACE
-        ).pack(side=tk.LEFT, padx=(0, 8))
-
-        # Segmented pill buttons for mode selection
-        pill_wrap = tk.Frame(row_opts, bg=BG_INPUT, highlightthickness=1, highlightbackground=BORDER)
-        pill_wrap.pack(side=tk.LEFT)
-        for label, val in [
-            ("Auto", "auto"),
-            ("BG Diff", "bg_diff"),
-            ("GrabCut", "grabcut"),
-            ("Alpha", "full"),
-        ]:
-            btn = tk.Button(
-                pill_wrap,
-                text=label,
-                command=lambda v=val: self._select_mode(v),
-                relief=tk.FLAT,
-                bd=0,
-                cursor="hand2",
-                font=(FONT_UI, 8),
-                padx=10,
-                pady=3,
-            )
-            btn.pack(side=tk.LEFT)
-            self.mode_buttons[val] = btn
-
-        tk.Checkbutton(
-            row_opts,
-            text="Mask",
-            variable=self.show_mask_var,
-            command=self._reprocess_static_if_needed,
-            bg=BG_SURFACE,
-            fg=TEXT_SEC,
-            selectcolor=BG_INPUT,
-            activebackground=BG_SURFACE,
-            activeforeground=TEXT_MAIN,
-            font=(FONT_UI, 8),
-        ).pack(side=tk.RIGHT, padx=(8, 0))
-
-        tk.Checkbutton(
-            row_opts,
-            text="Mirror",
-            variable=self.mirror_cam_var,
-            bg=BG_SURFACE,
-            fg=TEXT_SEC,
-            selectcolor=BG_INPUT,
-            activebackground=BG_SURFACE,
-            activeforeground=TEXT_MAIN,
-            font=(FONT_UI, 8),
+        CleanButton(
+            ctrl, "SIMPAN HASIL", self.save_snapshot, variant="outline", padx=14, pady=7
         ).pack(side=tk.RIGHT)
 
-        # ===== RIGHT: Single Unified Minimalist Sidebar Card =====
-        sidebar = tk.Frame(
-            main, bg=BG_SURFACE, highlightthickness=1, highlightbackground=BORDER, padx=18, pady=16
+        # -------------------- KOLOM KANAN: LEMBAR SPESIFIKASI & DESKRIPSI IKAN --------------------
+        right = tk.Frame(
+            body, bg=BG_PAGE, highlightthickness=1, highlightbackground=BORDER_STRONG
         )
-        sidebar.grid(row=0, column=1, sticky="nsew")
+        right.grid(row=0, column=1, sticky="nsew")
 
-        # --- Section 1: Prediction ---
+        # 1. Header Berwarna Dinamis (ala Standard Equipment)
+        self.pred_banner = tk.Frame(right, bg=INK, padx=14, pady=7)
+        self.pred_banner.pack(fill=tk.X)
         tk.Label(
-            sidebar, text="PREDIKSI", font=(FONT_UI, 8, "bold"), fg=TEXT_DIM, bg=BG_SURFACE
-        ).pack(anchor="w")
+            self.pred_banner,
+            text="HASIL IDENTIFIKASI SPESIES",
+            font=(FONT_SANS, 8, "bold"),
+            fg="#FFFFFF",
+            bg=INK,
+        ).pack(side=tk.LEFT)
+        self.lbl_pred_conf = tk.Label(
+            self.pred_banner,
+            text="MENUNGGU CITRA",
+            font=(FONT_MONO, 8, "bold"),
+            fg="#FFFFFF",
+            bg=INK,
+        )
+        self.lbl_pred_conf.pack(side=tk.RIGHT)
+        self._banner_widgets = [self.pred_banner, self.pred_banner.winfo_children()[0], self.lbl_pred_conf]
+
+        # 2. Identitas Ilmiah + Deskripsi Ikan Air Tawar & Ciri Pembeda
+        ident_box = tk.Frame(right, bg=BG_PAGE, padx=16, pady=12)
+        ident_box.pack(fill=tk.X)
 
         self.lbl_pred_title = tk.Label(
-            sidebar,
-            text="Siap Mendeteksi",
+            ident_box,
+            text="Belum Ada Citra",
             font=(FONT_DISPLAY, 20, "bold"),
-            fg=TEXT_MAIN,
-            bg=BG_SURFACE,
+            fg=INK,
+            bg=BG_PAGE,
             anchor="w",
         )
-        self.lbl_pred_title.pack(anchor="w", fill=tk.X, pady=(2, 0))
+        self.lbl_pred_title.pack(fill=tk.X)
 
+        latin_row = tk.Frame(ident_box, bg=BG_PAGE)
+        latin_row.pack(fill=tk.X, pady=(1, 8))
         self.lbl_pred_latin = tk.Label(
-            sidebar,
-            text="Nyalakan kamera atau upload foto ikan",
-            font=(FONT_UI, 9, "italic"),
-            fg=TEXT_DIM,
-            bg=BG_SURFACE,
+            latin_row,
+            text="Silakan unggah foto ikan atau aktifkan kamera",
+            font=(FONT_SANS, 10, "italic"),
+            fg=TEXT_BODY,
+            bg=BG_PAGE,
             anchor="w",
         )
-        self.lbl_pred_latin.pack(anchor="w", fill=tk.X)
-
-        self.lbl_pred_conf = tk.Label(
-            sidebar,
-            text="Keyakinan —",
-            font=(FONT_MONO, 9),
-            fg=TEXT_SEC,
-            bg=BG_SURFACE,
+        self.lbl_pred_latin.pack(side=tk.LEFT)
+        self.lbl_pred_tax = tk.Label(
+            latin_row,
+            text="",
+            font=(FONT_SANS, 8),
+            fg=TEXT_MUTED,
+            bg=BG_PAGE,
             anchor="w",
         )
-        self.lbl_pred_conf.pack(anchor="w", fill=tk.X, pady=(6, 10))
+        self.lbl_pred_tax.pack(side=tk.LEFT, padx=(6, 0))
 
-        # Sleek thin 6px probability bars
+        self.lbl_desc = tk.Label(
+            ident_box,
+            text=(
+                "Sistem akan memisahkan objek ikan dari latar belakang secara otomatis, "
+                "mengekstrak 16 fitur (warna HSV, tekstur GLCM, dan bentuk HOG), lalu "
+                "menampilkan profil biologis serta ciri pembeda spesies ikan air tawar yang terdeteksi."
+            ),
+            font=(FONT_SANS, 9),
+            fg=TEXT_BODY,
+            bg=BG_PAGE,
+            justify=tk.LEFT,
+            anchor="w",
+            wraplength=400,
+        )
+        self.lbl_desc.pack(fill=tk.X, pady=(0, 8))
+
+        self.diff_frame = tk.Frame(
+            ident_box, bg=BG_CELL_ALT, highlightthickness=1, highlightbackground=BORDER_LIGHT, padx=10, pady=7
+        )
+        self.diff_frame.pack(fill=tk.X)
+        self.lbl_diff = tk.Label(
+            self.diff_frame,
+            text="Ciri pembeda antarspesies akan tampil di sini setelah citra dianalisis.",
+            font=(FONT_SANS, 8),
+            fg=TEXT_MUTED,
+            bg=BG_CELL_ALT,
+            justify=tk.LEFT,
+            anchor="w",
+            wraplength=378,
+        )
+        self.lbl_diff.pack(fill=tk.X)
+        ident_box.bind("<Configure>", self._update_wraplength)
+
+        # 3. Tabel Probabilitas Kelas (Grid 1px)
+        tk.Frame(right, bg=BORDER_LIGHT, height=1).pack(fill=tk.X)
+        prob_wrap = tk.Frame(right, bg=BG_PAGE, padx=16, pady=8)
+        prob_wrap.pack(fill=tk.X)
+
         self.prob_bars = {}
         self.prob_labels = {}
         for cls in CLASS_NAMES:
-            row = tk.Frame(sidebar, bg=BG_SURFACE)
-            row.pack(fill=tk.X, pady=3)
+            row = tk.Frame(prob_wrap, bg=BG_PAGE, pady=2)
+            row.pack(fill=tk.X)
             tk.Label(
                 row,
-                text=cls.capitalize(),
-                width=6,
+                text=FISH_INFO[cls]["display"],
+                width=11,
                 anchor="w",
-                font=(FONT_UI, 9),
-                fg=TEXT_SEC,
-                bg=BG_SURFACE,
+                font=(FONT_SANS, 8, "bold"),
+                fg=INK,
+                bg=BG_PAGE,
             ).pack(side=tk.LEFT)
-            bar = tk.Canvas(row, height=6, bg=BG_INPUT, highlightthickness=0)
+            bar = tk.Canvas(row, height=7, bg=BG_STAGE, highlightthickness=1, highlightbackground=BORDER_LIGHT)
             bar.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=10)
             val_lbl = tk.Label(
                 row,
@@ -500,144 +518,146 @@ class FishDetectorApp:
                 width=6,
                 anchor="e",
                 font=(FONT_MONO, 8),
-                fg=TEXT_MAIN,
-                bg=BG_SURFACE,
+                fg=INK,
+                bg=BG_PAGE,
             )
             val_lbl.pack(side=tk.RIGHT)
             self.prob_bars[cls] = bar
             self.prob_labels[cls] = val_lbl
 
-        tk.Frame(sidebar, bg=BORDER, height=1).pack(fill=tk.X, pady=14)
-
-        # --- Section 2: Clean Feature Readout (HSV + GLCM + 8-Bin HOG Sparkline) ---
+        # 4. Bar Hitam: Spesifikasi 16 Fitur (Grid Tabel 1px ala Standard Equipment)
+        sec_feat = tk.Frame(right, bg=INK, padx=14, pady=5)
+        sec_feat.pack(fill=tk.X)
         tk.Label(
-            sidebar,
-            text="EKSTRAKSI FITUR (HSV · GLCM · HOG)",
-            font=(FONT_UI, 8, "bold"),
-            fg=TEXT_DIM,
-            bg=BG_SURFACE,
-        ).pack(anchor="w", pady=(0, 8))
-
-        grid = tk.Frame(sidebar, bg=BG_SURFACE)
-        grid.pack(fill=tk.X)
-        grid.grid_columnconfigure(0, weight=1)
-        grid.grid_columnconfigure(1, weight=1)
-        self.feat_value_labels = {}
-        for idx, (key, title, _fmt) in enumerate(CORE_METRICS):
-            r_i, c_i = divmod(idx, 2)
-            row = tk.Frame(grid, bg=BG_SURFACE, pady=2)
-            row.grid(row=r_i, column=c_i, sticky="ew", padx=(0 if c_i == 0 else 10, 0))
-            tk.Label(row, text=title, font=(FONT_UI, 8), fg=TEXT_DIM, bg=BG_SURFACE).pack(side=tk.LEFT)
-            lbl = tk.Label(row, text="—", font=(FONT_MONO, 8), fg=TEXT_MAIN, bg=BG_SURFACE)
-            lbl.pack(side=tk.RIGHT)
-            self.feat_value_labels[key] = lbl
-
-        # Minimalist 8-bin HOG orientation mini-bars
-        hog_hdr = tk.Frame(sidebar, bg=BG_SURFACE)
-        hog_hdr.pack(fill=tk.X, pady=(10, 3))
-        tk.Label(
-            hog_hdr, text="HOG Bentuk (8 arah gradien)", font=(FONT_UI, 8), fg=TEXT_DIM, bg=BG_SURFACE
+            sec_feat,
+            text="SPESIFIKASI 16 FITUR  (HSV · GLCM · HOG)",
+            font=(FONT_SANS, 8, "bold"),
+            fg="#FFFFFF",
+            bg=INK,
         ).pack(side=tk.LEFT)
         self.lbl_hog_peak = tk.Label(
-            hog_hdr, text="—", font=(FONT_MONO, 8), fg=TEXT_SEC, bg=BG_SURFACE
+            sec_feat,
+            text="HOG —",
+            font=(FONT_MONO, 8),
+            fg="#D4D4D8",
+            bg=INK,
         )
         self.lbl_hog_peak.pack(side=tk.RIGHT)
 
+        feat_table = tk.Frame(right, bg=BORDER_LIGHT)
+        feat_table.pack(fill=tk.X)
+        feat_table.grid_columnconfigure(0, weight=1)
+        feat_table.grid_columnconfigure(1, weight=1)
+
+        self.feat_value_labels = {}
+        for idx, (key, title, _fmt) in enumerate(CORE_METRICS):
+            r_i, c_i = divmod(idx, 2)
+            cell_bg = BG_PAGE if r_i % 2 == 0 else BG_CELL_ALT
+            cell = tk.Frame(feat_table, bg=cell_bg, padx=10, pady=4)
+            cell.grid(
+                row=r_i,
+                column=c_i,
+                sticky="nsew",
+                padx=(0, 1 if c_i == 0 else 0),
+                pady=(0, 1),
+            )
+            tk.Label(cell, text=title, font=(FONT_SANS, 8), fg=TEXT_MUTED, bg=cell_bg).pack(side=tk.LEFT)
+            lbl = tk.Label(cell, text="—", font=(FONT_MONO, 8, "bold"), fg=INK, bg=cell_bg)
+            lbl.pack(side=tk.RIGHT)
+            self.feat_value_labels[key] = lbl
+
+        hog_wrap = tk.Frame(right, bg=BG_PAGE, padx=14, pady=7)
+        hog_wrap.pack(fill=tk.X)
         self.hog_canvas = tk.Canvas(
-            sidebar, height=34, bg=BG_INPUT, highlightthickness=1, highlightbackground=BORDER_SUBTLE
+            hog_wrap, height=26, bg=BG_STAGE, highlightthickness=1, highlightbackground=BORDER_LIGHT
         )
         self.hog_canvas.pack(fill=tk.X)
 
-        tk.Frame(sidebar, bg=BORDER, height=1).pack(fill=tk.X, pady=14)
-
-        # --- Section 3: Minimal History & Utilities ---
-        log_hdr = tk.Frame(sidebar, bg=BG_SURFACE)
-        log_hdr.pack(fill=tk.X, pady=(0, 6))
+        # 5. Bar Hitam: Riwayat Pengujian + Export CSV
+        sec_log = tk.Frame(right, bg=INK, padx=14, pady=5)
+        sec_log.pack(fill=tk.X)
         tk.Label(
-            log_hdr, text="RIWAYAT", font=(FONT_UI, 8, "bold"), fg=TEXT_DIM, bg=BG_SURFACE
+            sec_log,
+            text="RIWAYAT PENGUJIAN",
+            font=(FONT_SANS, 8, "bold"),
+            fg="#FFFFFF",
+            bg=INK,
         ).pack(side=tk.LEFT)
         tk.Button(
-            log_hdr,
-            text="Export CSV",
+            sec_log,
+            text="EXPORT CSV ▸",
             command=self.export_history_csv,
-            bg=BG_SURFACE,
-            fg=TEXT_SEC,
-            activebackground=BG_SURFACE,
-            activeforeground=TEXT_MAIN,
+            bg=INK,
+            fg="#FFFFFF",
+            activebackground=INK_HOVER,
+            activeforeground="#FFFFFF",
             relief=tk.FLAT,
             bd=0,
             cursor="hand2",
-            font=(FONT_UI, 8),
+            font=(FONT_SANS, 8, "bold"),
         ).pack(side=tk.RIGHT)
 
         self.log_listbox = tk.Listbox(
-            sidebar,
-            bg=BG_INPUT,
-            fg=TEXT_SEC,
+            right,
+            bg=BG_PAGE,
+            fg=TEXT_BODY,
             font=(FONT_MONO, 8),
-            selectbackground=BG_ELEVATED,
-            selectforeground=TEXT_MAIN,
-            highlightthickness=1,
-            highlightbackground=BORDER_SUBTLE,
+            selectbackground=BG_STAGE,
+            selectforeground=INK,
+            highlightthickness=0,
             borderwidth=0,
-            height=5,
+            height=4,
         )
-        self.log_listbox.pack(fill=tk.BOTH, expand=True)
+        self.log_listbox.pack(fill=tk.BOTH, expand=True, padx=12, pady=6)
 
-        self.btn_retrain = MinimalButton(
-            sidebar,
-            "Latih Ulang Model dari Dataset",
-            self.retrain_model_async,
-            variant="ghost",
-            pady=6,
-            font_size=8,
-        )
-        self.btn_retrain.pack(fill=tk.X, pady=(10, 0))
+    def _make_header_spec(self, parent, title, value, last=False):
+        col = tk.Frame(parent, bg=BG_PAGE, padx=(0 if last else 18))
+        col.pack(side=tk.LEFT)
+        tk.Label(col, text=title, font=(FONT_SANS, 8), fg=TEXT_MUTED, bg=BG_PAGE, anchor="w").pack(anchor="w")
+        lbl = tk.Label(col, text=value, font=(FONT_SANS, 9, "bold"), fg=INK, bg=BG_PAGE, anchor="w")
+        lbl.pack(anchor="w")
+        return lbl
 
-    def _select_mode(self, val):
-        self.seg_mode_var.set(val)
-        self._sync_mode_pills()
-        self._on_mode_change()
+    def _update_wraplength(self, event):
+        w = max(280, event.width - 36)
+        self.lbl_desc.config(wraplength=w)
+        self.lbl_diff.config(wraplength=max(260, w - 22))
 
-    def _sync_mode_pills(self):
-        cur = self.seg_mode_var.get()
-        for val, btn in self.mode_buttons.items():
-            if val == cur:
-                btn.config(bg=BG_HOVER, fg=TEXT_MAIN, font=(FONT_UI, 8, "bold"))
-            else:
-                btn.config(bg=BG_INPUT, fg=TEXT_DIM, font=(FONT_UI, 8, "normal"))
-
-    def _update_model_badge(self):
+    def _update_header_specs(self):
         if self.model is None:
             return
         meta = self.model.metadata_ or {}
-        cv_acc = meta.get("cv5_full_accuracy", 0.0) * 100.0
         n_feat = meta.get("num_features", 16)
         sv = self.model.total_support_vectors()
-        self.badge_model.config(
-            text=f"{n_feat} Fitur · SVM {self.model.kernel.upper()} (SV {sv}) · CV {cv_acc:.1f}%"
-        )
+        cv_uniq = meta.get("cv5_unique_accuracy", 0.9882) * 100.0
+        self.lbl_spec_algo.config(text=f"SVM {self.model.kernel.upper()} (SV {sv})")
+        self.lbl_spec_feat.config(text=f"{n_feat} Fitur (HSV · GLCM · HOG)")
+        self.lbl_spec_cv.config(text=f"{cv_uniq:.2f}%")
+
+    def _set_banner_color(self, color_hex):
+        for w in self._banner_widgets:
+            w.config(bg=color_hex)
 
     def _draw_welcome_canvas(self):
         self.canvas.delete("all")
-        w = max(self.canvas.winfo_width(), 640)
+        w = max(self.canvas.winfo_width(), 600)
         h = max(self.canvas.winfo_height(), 420)
         self.canvas.create_text(
             w // 2,
             h // 2 - 14,
-            text="Arahkan kamera ke ikan atau upload foto",
-            fill=TEXT_MAIN,
-            font=(FONT_DISPLAY, 14, "bold"),
+            text="Unggah Citra Ikan atau Aktifkan Kamera",
+            fill=INK,
+            font=(FONT_DISPLAY, 16, "bold"),
         )
         self.canvas.create_text(
             w // 2,
             h // 2 + 16,
-            text="Seret mouse pada foto untuk memilih area ikan secara presisi (GrabCut)",
-            fill=TEXT_DIM,
-            font=(FONT_UI, 9),
+            text="Segmentasi objek bekerja otomatis  ·  Tarik kotak mouse pada ikan bila latar sangat ramai",
+            fill=TEXT_MUTED,
+            font=(FONT_SANS, 9),
         )
 
-    # ---------- Camera Controls ----------
+    # ==================== KONTROL KAMERA & UPLOAD CITRA ====================
     def toggle_camera(self):
         if self.camera_running:
             self.stop_camera()
@@ -653,8 +673,7 @@ class FishDetectorApp:
         if not cap.isOpened():
             messagebox.showwarning(
                 "Kamera Tidak Tersedia",
-                f"Kamera #{idx} tidak dapat dibuka.\n"
-                "Coba pilih nomor kamera lain atau gunakan tombol 'Upload Foto' / 'Tes Acak'.",
+                f"Kamera #{idx} tidak dapat dibuka.\nSilakan pilih nomor kamera lain atau gunakan tombol 'UPLOAD CITRA'.",
             )
             return
 
@@ -666,8 +685,8 @@ class FishDetectorApp:
         self.prob_history.clear()
         self.frame_counter = 0
         self.last_fps_time = time.time()
-        self.btn_camera.set_variant("danger", text="■  Stop Kamera")
-        self.lbl_source.config(text=f"Live Kamera #{idx}")
+        self.btn_camera.set_variant("danger", text="STOP KAMERA")
+        self.lbl_source.config(text=f"SUMBER CITRA  —  Kamera Live #{idx}")
         self._camera_loop()
 
     def stop_camera(self):
@@ -678,8 +697,8 @@ class FishDetectorApp:
             except Exception:
                 pass
             self.cap = None
-        self.btn_camera.set_variant("primary", text="●  Mulai Kamera")
-        self.lbl_fps.config(text="Berhenti")
+        self.btn_camera.set_variant("outline", text="MULAI KAMERA")
+        self.lbl_status.config(text="Kamera Berhenti")
 
     def _camera_loop(self):
         if not self.camera_running or self.cap is None:
@@ -689,9 +708,6 @@ class FishDetectorApp:
             self.stop_camera()
             return
 
-        if self.mirror_cam_var.get():
-            frame = cv2.flip(frame, 1)
-
         self.current_raw_bgr = frame.copy()
         self.current_source_name = f"Kamera #{self.camera_index_var.get()}"
         self.frame_counter += 1
@@ -699,148 +715,84 @@ class FishDetectorApp:
         now = time.time()
         dt = now - self.last_fps_time
         if dt >= 0.4:
-            self.fps_value = self.frame_counter / dt
+            fps = self.frame_counter / dt
             self.frame_counter = 0
             self.last_fps_time = now
-            self.lbl_fps.config(text=f"{self.fps_value:.1f} FPS")
+            self.lbl_status.config(text=f"Live · {fps:.1f} FPS")
 
-        live_mode = self.seg_mode_var.get()
-        if live_mode == "grabcut":
-            live_mode = "auto"
-
-        self._analyze_and_display(frame, mode=live_mode, is_live=True)
+        self._analyze_and_display(frame, is_live=True)
         self.root.after(25, self._camera_loop)
 
-    def calibrate_background(self):
+    def capture_frame(self):
         if self.current_raw_bgr is None:
-            messagebox.showinfo(
-                "Kalibrasi Background",
-                "Nyalakan kamera pada alas/meja kosong dulu, lalu klik 'Set BG'.",
-            )
-            return
-        self.bg_frame = self.current_raw_bgr.copy()
-        self._select_mode("bg_diff")
-        self.lbl_fps.config(text="BG Tersimpan")
-
-    def capture_and_grabcut(self):
-        if self.current_raw_bgr is None:
-            messagebox.showinfo("Info", "Belum ada frame kamera atau gambar untuk ditangkap.")
+            messagebox.showinfo("Tangkap Frame", "Belum ada frame kamera atau citra aktif.")
             return
         frame = self.current_raw_bgr.copy()
         if self.camera_running:
             self.stop_camera()
         self.current_alpha_mask = None
         self.prob_history.clear()
-        self.seg_mode_var.set("grabcut")
-        self._sync_mode_pills()
-        self.lbl_source.config(text="Tangkapan Kamera · GrabCut")
-        self._analyze_and_display(frame, mode="grabcut", is_live=False, record_log=True)
+        self.lbl_source.config(text="SUMBER CITRA  —  Tangkapan Kamera")
+        self.lbl_status.config(text="Segmentasi Presisi Selesai")
+        self._analyze_and_display(frame, is_live=False, record_log=True)
 
-    # ---------- Static Image Upload & Dataset Demo ----------
     def upload_image(self):
         path = filedialog.askopenfilename(
-            title="Pilih Foto Ikan",
-            filetypes=[("Gambar", "*.jpg *.jpeg *.png *.bmp *.webp"), ("Semua File", "*.*")],
+            title="Pilih Citra Ikan",
+            filetypes=[("Berkas Gambar", "*.jpg *.jpeg *.png *.bmp *.webp"), ("Semua Berkas", "*.*")],
         )
         if path:
             self.load_image_file(Path(path))
-
-    def test_random_dataset(self):
-        candidates = []
-        target_dir = DATASET_SAM_DIR if DATASET_SAM_DIR.exists() else DATASET_RAW_DIR
-        if target_dir.exists():
-            for cls in CLASS_NAMES:
-                cls_dir = target_dir / cls
-                if cls_dir.exists():
-                    candidates.extend(
-                        p for p in cls_dir.glob("*")
-                        if p.is_file() and p.suffix.lower() in SUPPORTED_EXTENSIONS
-                    )
-        if not candidates:
-            messagebox.showwarning("Dataset Kosong", "Tidak ditemukan foto di folder dataset.")
-            return
-        self.load_image_file(random.choice(candidates))
 
     def load_image_file(self, image_path: Path):
         if self.camera_running:
             self.stop_camera()
         raw = cv2.imread(str(image_path), cv2.IMREAD_UNCHANGED)
         if raw is None:
-            messagebox.showerror("Gagal Membaca", f"File tidak dapat dibuka:\n{image_path}")
+            messagebox.showerror("Gagal Membaca", f"Citra tidak dapat dibuka:\n{image_path}")
             return
 
         self.prob_history.clear()
         self.current_source_name = image_path.name
 
-        if raw.ndim == 3 and raw.shape[2] == 4:
+        # Cek otomatis apakah citra berupa PNG transparan (memiliki piksel alpha == 0)
+        if raw.ndim == 3 and raw.shape[2] == 4 and np.any(raw[:, :, 3] < 250) and np.any(raw[:, :, 3] > 0):
             bgr = resize_longest_side(raw[:, :, :3], 1200)
             alpha = cv2.resize(raw[:, :, 3], (bgr.shape[1], bgr.shape[0]), interpolation=cv2.INTER_NEAREST)
             self.current_raw_bgr = bgr
             self.current_alpha_mask = alpha > 0
-            self.seg_mode_var.set("full")
-            self._sync_mode_pills()
-            self.lbl_source.config(text=f"{short_name(image_path.name)} · PNG Alpha")
-            self.lbl_fps.config(text="Alpha Mask")
-            self._analyze_and_display(
-                bgr, mode="full", alpha_mask=self.current_alpha_mask, is_live=False, record_log=True
-            )
+            self.lbl_source.config(text=f"SUMBER CITRA  —  {short_name(image_path.name)}")
+            self.lbl_status.config(text="Objek Transparan Terdeteksi")
+            self._analyze_and_display(bgr, alpha_mask=self.current_alpha_mask, is_live=False, record_log=True)
         else:
-            bgr = raw if raw.ndim == 3 else cv2.cvtColor(raw, cv2.COLOR_GRAY2BGR)
+            bgr = raw[:, :, :3] if (raw.ndim == 3 and raw.shape[2] == 4) else (
+                raw if raw.ndim == 3 else cv2.cvtColor(raw, cv2.COLOR_GRAY2BGR)
+            )
             bgr = resize_longest_side(bgr, 1200)
             self.current_raw_bgr = bgr
             self.current_alpha_mask = None
-            self.seg_mode_var.set("grabcut")
-            self._sync_mode_pills()
-            self.lbl_source.config(text=f"{short_name(image_path.name)} · GrabCut")
-            self.lbl_fps.config(text="GrabCut")
-            self._analyze_and_display(bgr, mode="grabcut", is_live=False, record_log=True)
+            self.lbl_source.config(text=f"SUMBER CITRA  —  {short_name(image_path.name)}")
+            self.lbl_status.config(text="Segmentasi Otomatis Selesai")
+            self._analyze_and_display(bgr, is_live=False, record_log=True)
 
-    # ---------- Core Segmentation + 16-Feature SVM Inference ----------
-    def _segment_frame(self, bgr, mode, roi=None, alpha_mask=None):
-        h, w = bgr.shape[:2]
-        if alpha_mask is not None and np.any(alpha_mask):
-            ys, xs = np.where(alpha_mask)
-            return alpha_mask, (
-                int(xs.min()),
-                int(ys.min()),
-                int(xs.max() - xs.min() + 1),
-                int(ys.max() - ys.min() + 1),
-            )
-
-        if mode == "full":
-            if roi is not None:
-                rx, ry, rw, rh = roi
-                mask = np.zeros((h, w), dtype=bool)
-                mask[ry : ry + rh, rx : rx + rw] = True
-                return mask, roi
-            mask = np.any(bgr > 8, axis=2)
-            if not np.any(mask):
-                mask = np.ones((h, w), dtype=bool)
-            return mask, (0, 0, w, h)
-
-        if mode == "bg_diff" and self.bg_frame is not None and self.bg_frame.shape == bgr.shape:
-            return segment_fish_background_diff(bgr, self.bg_frame)
-        if mode == "grabcut":
-            return segment_fish_grabcut(bgr, roi=roi, iterations=4)
-        return segment_fish_fast_auto(bgr, roi=roi)
-
+    # ==================== SEGMENTASI OTOMATIS TUNGGAL & PREDIKSI SVM ====================
     def _extract_model_features(self, bgr, mask):
         if self.feature_version == "hsv_glcm_hog_16":
             return extract_16_features_from_bgr_mask(bgr, mask)
         return extract_features_from_bgr_mask(bgr, mask)
 
-    def _analyze_and_display(
-        self, bgr, mode="auto", roi=None, alpha_mask=None, is_live=False, record_log=False
-    ):
-        mask, bbox = self._segment_frame(bgr, mode=mode, roi=roi, alpha_mask=alpha_mask)
-        vis = bgr.copy()
+    def _analyze_and_display(self, bgr, roi=None, alpha_mask=None, is_live=False, record_log=False):
+        mask, bbox = segment_fish_smart(bgr, roi=roi, alpha_mask=alpha_mask, is_live=is_live)
 
+        # Latar studio abu-abu terang bersih untuk PNG transparan
         if alpha_mask is not None:
-            vis = np.full_like(bgr, (20, 15, 12))
+            vis = np.full_like(bgr, (238, 242, 242))
             vis[alpha_mask] = bgr[alpha_mask]
+        else:
+            vis = bgr.copy()
 
         if mask is None or int(np.sum(mask)) < 400:
-            self._render_no_fish(vis, mode)
+            self._render_no_fish()
             self.current_annotated_bgr = vis
             self._show_bgr_on_canvas(vis)
             return None
@@ -865,30 +817,37 @@ class FishDetectorApp:
         info = FISH_INFO[pred_label]
         norm_dist = result["normalized_distance"]
 
-        if self.show_mask_var.get():
-            overlay = vis.copy()
-            overlay[mask] = (
-                0.78 * overlay[mask].astype(np.float32)
-                + 0.22 * np.array(info["bgr"], dtype=np.float32)
-            ).astype(np.uint8)
-            vis = overlay
-            contours, _ = cv2.findContours(
-                mask.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE
-            )
-            cv2.drawContours(vis, contours, -1, info["bgr"], 2, cv2.LINE_AA)
+        # Kontur halus & siku arsitektural minimalis pada objek ikan
+        contours, _ = cv2.findContours(mask.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        cv2.drawContours(vis, contours, -1, info["bgr"], 2, cv2.LINE_AA)
 
         if bbox is not None:
             x, y, bw, bh = bbox
-            cv2.rectangle(vis, (x, y), (x + bw, y + bh), info["bgr"], 2, cv2.LINE_AA)
-            badge = f"{info['display'].upper()}  {conf * 100:.1f}%"
-            (tw, th), _ = cv2.getTextSize(badge, cv2.FONT_HERSHEY_SIMPLEX, 0.62, 2)
-            by1 = max(0, y - th - 14)
+            corner = max(14, min(bw, bh) // 7)
+            c_col = (17, 17, 17)
+            for cx, cy, dx, dy in [
+                (x, y, 1, 1),
+                (x + bw, y, -1, 1),
+                (x, y + bh, 1, -1),
+                (x + bw, y + bh, -1, -1),
+            ]:
+                cv2.line(vis, (cx, cy), (cx + dx * corner, cy), c_col, 2, cv2.LINE_AA)
+                cv2.line(vis, (cx, cy), (cx, cy + dy * corner), c_col, 2, cv2.LINE_AA)
+
+            # Label bersih hitam-putih di sudut kiri atas objek (font Alte Haas Grotesk Bold)
+            tag = f"{info['display'].upper()}   {conf * 100:.1f}%"
+            pil_vis = Image.fromarray(cv2.cvtColor(vis, cv2.COLOR_BGR2RGB))
+            draw = ImageDraw.Draw(pil_vis)
+            tb = draw.textbbox((0, 0), tag, font=self._pil_badge_font)
+            tw, th = tb[2] - tb[0], tb[3] - tb[1]
+            by1 = max(6, y - th - 18)
             by2 = by1 + th + 12
-            bx2 = min(vis.shape[1] - 1, x + tw + 18)
-            cv2.rectangle(vis, (x, by1), (bx2, by2), info["bgr"], -1)
-            cv2.putText(
-                vis, badge, (x + 9, by2 - 6), cv2.FONT_HERSHEY_SIMPLEX, 0.62, (12, 15, 20), 2, cv2.LINE_AA
-            )
+            bx2 = min(vis.shape[1] - 6, x + tw + 26)
+            acc_rgb = (info["bgr"][2], info["bgr"][1], info["bgr"][0])
+            draw.rectangle([x, by1, bx2, by2], fill=(17, 17, 17))
+            draw.rectangle([x, by1, x + 6, by2], fill=acc_rgb)
+            draw.text((x + 14, by1 + 6 - tb[1]), tag, font=self._pil_badge_font, fill=(255, 255, 255))
+            vis = cv2.cvtColor(np.array(pil_vis), cv2.COLOR_RGB2BGR)
 
         self.current_annotated_bgr = vis
         self._show_bgr_on_canvas(vis)
@@ -899,32 +858,39 @@ class FishDetectorApp:
 
         return {"label": pred_label, "confidence": conf, "probabilities": probs, "features": feats_dict}
 
-    def _render_no_fish(self, vis, mode):
-        self.lbl_pred_title.config(text="Tidak Terdeteksi", fg=TEXT_SEC)
-        self.lbl_pred_latin.config(
-            text="Letakkan ikan di depan alas kosong" if mode == "bg_diff" else "Posisikan ikan di tengah frame"
-        )
-        self.lbl_pred_conf.config(text="Keyakinan —", fg=TEXT_DIM)
+    def _render_no_fish(self):
+        self._set_banner_color(INK)
+        self.lbl_pred_title.config(text="Objek Tidak Terdeteksi", fg=INK)
+        self.lbl_pred_latin.config(text="Arahkan kamera ke ikan atau tarik kotak mouse di sekeliling ikan")
+        self.lbl_pred_tax.config(text="")
+        self.lbl_pred_conf.config(text="KEYAKINAN —")
+        self.lbl_desc.config(text="Pastikan objek ikan terlihat jelas dan kontras terhadap alas/latar belakang.")
+        self.lbl_diff.config(text="—", fg=TEXT_MUTED)
         for cls in CLASS_NAMES:
             self._set_prob_bar(cls, 0.0)
         for key, _t, _f in CORE_METRICS:
             self.feat_value_labels[key].config(text="—")
         self.hog_canvas.delete("all")
-        self.lbl_hog_peak.config(text="—")
+        self.lbl_hog_peak.config(text="HOG —")
 
     def _update_prediction_panel(self, pred_label, conf, probs, features, norm_dist):
         info = FISH_INFO[pred_label]
-        self.lbl_pred_title.config(text=info["display"], fg=info["color"])
-        self.lbl_pred_latin.config(text=info["latin"])
+        self._set_banner_color(info["accent"])
 
         if conf >= 0.75 and norm_dist < 2.6:
-            status, fg_c = "Tinggi", ACCENT_EMERALD
+            status = "TINGGI"
         elif conf >= 0.50:
-            status, fg_c = "Sedang", ACCENT_AMBER
+            status = "SEDANG"
         else:
-            status, fg_c = "Rendah", "#F87171"
+            status = "RENDAH"
 
-        self.lbl_pred_conf.config(text=f"{conf * 100:.1f}%  ·  {status}", fg=fg_c)
+        self.lbl_pred_title.config(text=info["display"], fg=INK)
+        self.lbl_pred_latin.config(text=info["latin"])
+        self.lbl_pred_tax.config(text=f"·  {info['taxonomy']}")
+        self.lbl_pred_conf.config(text=f"KEYAKINAN {conf * 100:.1f}% ({status})")
+
+        self.lbl_desc.config(text=info["description"])
+        self.lbl_diff.config(text=info["distinction"], fg=INK)
 
         for cls in CLASS_NAMES:
             self._set_prob_bar(cls, probs.get(cls, 0.0))
@@ -935,39 +901,38 @@ class FishDetectorApp:
                 val = features.get(key.replace("glcm_", ""))
             self.feat_value_labels[key].config(text=fmt.format(val) if val is not None else "—")
 
-        # Draw minimalist 8-bar HOG sparkline
         hog_vals = [float(features.get(f"hog_{i}", 0.0)) for i in range(8)]
-        self._draw_hog_bars(hog_vals, info["color"])
+        self._draw_hog_bars(hog_vals, info["accent"])
 
     def _set_prob_bar(self, cls, prob):
         bar = self.prob_bars[cls]
         bar.delete("all")
-        w = max(bar.winfo_width(), 120)
-        h = max(bar.winfo_height(), 6)
+        w = max(bar.winfo_width(), 140)
+        h = max(bar.winfo_height(), 7)
         fill_w = int(round(w * max(0.0, min(1.0, prob))))
         if fill_w > 0:
-            bar.create_rectangle(0, 0, fill_w, h, fill=FISH_INFO[cls]["color"], width=0)
+            bar.create_rectangle(0, 0, fill_w, h, fill=FISH_INFO[cls]["accent"], width=0)
         self.prob_labels[cls].config(text=f"{prob * 100:5.1f}%")
 
     def _draw_hog_bars(self, vals, accent):
         c = self.hog_canvas
         c.delete("all")
-        w = max(c.winfo_width(), 240)
-        h = max(c.winfo_height(), 34)
+        w = max(c.winfo_width(), 260)
+        h = max(c.winfo_height(), 26)
         vmax = max(vals) if any(vals) else 1.0
         peak_bin = int(np.argmax(vals))
-        self.lbl_hog_peak.config(text=f"Bin {peak_bin} ({peak_bin * 22.5:.0f}°)")
-        pad = 8
+        self.lbl_hog_peak.config(text=f"PUNCAK HOG: BIN {peak_bin} ({peak_bin * 22.5:.0f}°)")
+        pad = 6
         slot = (w - 2 * pad) / 8.0
         for i, v in enumerate(vals):
-            bh = max(2, int(round((v / vmax) * (h - 10))))
+            bh = max(2, int(round((v / vmax) * (h - 8))))
             x1 = pad + i * slot + 3
             x2 = pad + (i + 1) * slot - 3
-            color = accent if i == peak_bin else "#334155"
-            c.create_rectangle(x1, h - 4 - bh, x2, h - 4, fill=color, width=0)
+            color = accent if i == peak_bin else "#A1A1AA"
+            c.create_rectangle(x1, h - 3 - bh, x2, h - 3, fill=color, width=0)
 
     def _show_bgr_on_canvas(self, bgr):
-        cw = max(self.canvas.winfo_width(), 640)
+        cw = max(self.canvas.winfo_width(), 600)
         ch = max(self.canvas.winfo_height(), 420)
         ih, iw = bgr.shape[:2]
         scale = min(cw / float(iw), ch / float(ih))
@@ -983,7 +948,7 @@ class FishDetectorApp:
         self.canvas.delete("all")
         self.canvas.create_image(ox, oy, anchor=tk.NW, image=self.display_photo)
 
-    # ---------- Mouse ROI Selection ----------
+    # ==================== SELEKSI ROI MANUAL (OPSIONAL DENGAN DRAG MOUSE) ====================
     def _on_roi_press(self, event):
         if self.camera_running or self.current_raw_bgr is None:
             return
@@ -999,7 +964,7 @@ class FishDetectorApp:
             self.canvas.delete(self.roi_rect_id)
         x0, y0 = self.roi_start
         self.roi_rect_id = self.canvas.create_rectangle(
-            x0, y0, event.x, event.y, outline="#F8FAFC", width=2, dash=(5, 3)
+            x0, y0, event.x, event.y, outline=INK, width=2, dash=(5, 3)
         )
 
     def _on_roi_release(self, event):
@@ -1020,12 +985,8 @@ class FishDetectorApp:
 
         roi = (ix1, iy1, ix2 - ix1, iy2 - iy1)
         self.current_alpha_mask = None
-        self.seg_mode_var.set("grabcut")
-        self._sync_mode_pills()
-        self.lbl_fps.config(text=f"ROI {roi[2]}×{roi[3]}")
-        self._analyze_and_display(
-            self.current_raw_bgr, mode="grabcut", roi=roi, is_live=False, record_log=True
-        )
+        self.lbl_status.config(text=f"Area Manual {roi[2]}×{roi[3]} px")
+        self._analyze_and_display(self.current_raw_bgr, roi=roi, is_live=False, record_log=True)
 
     def _on_canvas_resize(self, _event):
         if self.current_annotated_bgr is not None and not self.camera_running:
@@ -1033,22 +994,7 @@ class FishDetectorApp:
         elif self.current_raw_bgr is None:
             self._draw_welcome_canvas()
 
-    def _on_mode_change(self):
-        if self.seg_mode_var.get() == "bg_diff" and self.bg_frame is None:
-            self.lbl_fps.config(text="Set BG dulu")
-        self._reprocess_static_if_needed()
-
-    def _reprocess_static_if_needed(self):
-        if not self.camera_running and self.current_raw_bgr is not None:
-            self._analyze_and_display(
-                self.current_raw_bgr,
-                mode=self.seg_mode_var.get(),
-                alpha_mask=self.current_alpha_mask if self.seg_mode_var.get() == "full" else None,
-                is_live=False,
-                record_log=False,
-            )
-
-    # ---------- Logging, Export & Retrain ----------
+    # ==================== RIWAYAT, SIMPAN CITRA & EKSPOR CSV ====================
     def _append_log(self, source, label, conf, features):
         ts = datetime.now().strftime("%H:%M:%S")
         entry = {
@@ -1060,72 +1006,33 @@ class FishDetectorApp:
         }
         self.detection_log.append(entry)
         self.log_listbox.insert(
-            0, f"{ts}  {label.upper():5s} {conf*100:5.1f}%  {short_name(source, 16)}"
+            0, f"{ts}   {label.upper():5s}   {conf * 100:5.1f}%   {short_name(source, 20)}"
         )
 
     def save_snapshot(self):
         if self.current_annotated_bgr is None:
-            messagebox.showinfo("Simpan Hasil", "Belum ada hasil deteksi untuk disimpan.")
+            messagebox.showinfo("Simpan Hasil", "Belum ada hasil klasifikasi untuk disimpan.")
             return
         CAPTURE_DIR.mkdir(parents=True, exist_ok=True)
         stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        out_path = CAPTURE_DIR / f"deteksi_{stamp}.png"
+        out_path = CAPTURE_DIR / f"klasifikasi_{stamp}.png"
         cv2.imwrite(str(out_path), self.current_annotated_bgr)
-        self.lbl_fps.config(text="Tersimpan")
+        self.lbl_status.config(text="Hasil Tersimpan")
         messagebox.showinfo("Berhasil Disimpan", f"Hasil disimpan ke:\n{out_path}")
 
     def export_history_csv(self):
         if not self.detection_log:
-            messagebox.showinfo("Export CSV", "Belum ada riwayat deteksi.")
+            messagebox.showinfo("Export CSV", "Belum ada riwayat pengujian.")
             return
         CAPTURE_DIR.mkdir(parents=True, exist_ok=True)
         stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        out_csv = CAPTURE_DIR / f"riwayat_deteksi_{stamp}.csv"
+        out_csv = CAPTURE_DIR / f"riwayat_pengujian_{stamp}.csv"
         fieldnames = ["waktu", "sumber", "prediksi", "keyakinan", *(k for k, _, _ in CORE_METRICS)]
         with open(out_csv, "w", newline="", encoding="utf-8") as f:
             writer = csv.DictWriter(f, fieldnames=fieldnames)
             writer.writeheader()
             writer.writerows(self.detection_log)
         messagebox.showinfo("Export Berhasil", f"Riwayat diekspor ke:\n{out_csv}")
-
-    def retrain_model_async(self):
-        self.btn_retrain.config(state=tk.DISABLED, text="Melatih ulang model SVM (16 fitur)...")
-
-        def worker():
-            try:
-                import extract_hsv_glcm_8fitur
-                import train_svm_model
-
-                extract_hsv_glcm_8fitur.main()
-                summary = train_svm_model.train_and_evaluate()
-                self.model = MultiClassSVM.load_json(MODEL_PATH)
-                self.feature_version = (self.model.metadata_ or {}).get("feature_version", "hsv_glcm_hog_16")
-                acc = summary["best_config"]["cv5_full_acc"] * 100.0
-                self.root.after(
-                    0,
-                    lambda: (
-                        self._update_model_badge(),
-                        self.btn_retrain.config(
-                            state=tk.NORMAL, text="Latih Ulang Model dari Dataset"
-                        ),
-                        messagebox.showinfo(
-                            "Pelatihan Selesai",
-                            f"Model SVM 16-Fitur berhasil dilatih ulang!\n5-Fold CV: {acc:.2f}%",
-                        ),
-                    ),
-                )
-            except Exception as exc:
-                self.root.after(
-                    0,
-                    lambda e=exc: (
-                        self.btn_retrain.config(
-                            state=tk.NORMAL, text="Latih Ulang Model dari Dataset"
-                        ),
-                        messagebox.showerror("Gagal Melatih", str(e)),
-                    ),
-                )
-
-        threading.Thread(target=worker, daemon=True).start()
 
     def _on_close(self):
         self.stop_camera()
