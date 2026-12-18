@@ -9,13 +9,13 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
-from fish_features import (
+from p07_fish_features import (
     CLASS_NAMES,
     FEATURES_16_NAMES,
     extract_16_features_detailed,
     load_image_and_mask,
 )
-from svm_core import MultiClassSVM
+from p09_svm_core import MultiClassSVM
 
 PROJECT_DIR = Path(__file__).resolve().parent
 INPUT_DIR = PROJECT_DIR / "dataset_sam_compressed"

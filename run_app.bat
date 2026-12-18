@@ -4,7 +4,7 @@ cd /d "%~dp0"
 
 set "PYTHONW=%~dp0.venv\Scripts\pythonw.exe"
 set "PYTHON=%~dp0.venv\Scripts\python.exe"
-set "APP=%~dp0app_deteksi_ikan.py"
+set "APP=%~dp0p13_app_deteksi_ikan.py"
 
 if exist "%PYTHONW%" (
     start "" "%PYTHONW%" "%APP%"

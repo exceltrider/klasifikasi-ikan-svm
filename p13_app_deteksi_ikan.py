@@ -13,14 +13,14 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont, ImageTk
 
-from fish_features import (
+from p07_fish_features import (
     CLASS_NAMES,
     extract_16_features_from_bgr_mask,
     extract_features_from_bgr_mask,
     resize_longest_side,
     segment_fish_smart,
 )
-from svm_core import MultiClassSVM
+from p09_svm_core import MultiClassSVM
 
 # Aktifkan rendering HiDPI Windows agar tipografi tampil tajam
 try:
@@ -263,7 +263,7 @@ class FishDetectorApp:
 
     def _load_or_train_model(self):
         if not MODEL_PATH.exists():
-            import train_svm_model
+            import p10_train_svm_model
 
             train_svm_model.train_and_evaluate()
         self.model = MultiClassSVM.load_json(MODEL_PATH)

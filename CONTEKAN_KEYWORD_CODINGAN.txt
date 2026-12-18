@@ -1,0 +1,185 @@
+================================================================================
+   CONTEKAN KEYWORD CODINGAN PROYEK KLASIFIKASI CITRA IKAN (SVM RBF)
+   Excel Tri Dermawan (12450111812) — TIF 5E — Pengenalan Pola
+================================================================================
+CARA PAKAI SAAT PRESENTASI / DITANYA DOSEN:
+  1. Buka file ini di Notepad (atau VS Code).
+  2. Tekan Ctrl + F, ketik kata kunci yang ditanya dosen (misal: HOG, RBF, SMO,
+     Z-Score, GLCM, GrabCut, Platt, Grid Search, K-Fold, duplikat, kamera).
+  3. Buka file Python yang ditunjuk, tekan Ctrl + G di VS Code, ketik nomor barisnya!
+
+================================================================================
+A. URUTAN 13 FILE PYTHON (SUDAH DIURUTKAN p01 s.d. p13)
+================================================================================
+  p01_check_library.py                  -> Cek 6 library inti terpasang
+  p02_prepare_dataset_formats.py        -> Konversi .avif / .jfif -> .jpg
+  p03_check_dataset.py                  -> Hitung otomatis jumlah foto (201 foto)
+  p04_check_image_quality.py            -> Cek 201 foto tidak korup (0 error)
+  p05_sam_segment_fish_full_dataset.py  -> Segmentasi SAM 2.1 + cadangan GrabCut
+  p06_compress_sam_dataset.py           -> Resize LANCZOS <= 1200 px & kompres PNG
+  p07_fish_features.py                  -> [INTI #1] Ekstraksi 16 fitur + segmentasi GUI
+  p08_extract_hsv_glcm_8fitur.py        -> Versi baseline 8 fitur (tahap UTS)
+  p09_svm_core.py                       -> [INTI #2] Algoritma SVM dari nol (SMO, RBF, OvO)
+  p10_train_svm_model.py                -> [INTI #3] Training, Grid Search, K-Fold, Grafik
+  p11_build_manual_calculation_excel.py -> [INTI #4] Generator Excel manual 8 sheet
+  p12_validate_project.py               -> [INTI #5] Validasi otomatis Excel vs Python
+  p13_app_deteksi_ikan.py               -> [INTI #6] Aplikasi desktop (Foto & Kamera Live)
+
+================================================================================
+B. CARI CEPAT BERDASARKAN KEYWORD (TEKAN Ctrl + F)
+================================================================================
+
+--- 1. DATASET & PRA-PEMROSESAN ---
+[KEYWORD: cek library / versi pustaka]
+  -> File   : p01_check_library.py (Baris 1-20)
+  -> Isi    : Cek import numpy, cv2, openpyxl, PIL, matplotlib, tkinter.
+
+[KEYWORD: konversi format / avif / jfif / jpg]
+  -> File   : p02_prepare_dataset_formats.py -> def main() (Baris 11)
+  -> Isi    : Ubah foto .avif/.jfif jadi .jpg (RGB) pakai Pillow agar terbaca OpenCV.
+
+[KEYWORD: hitung dataset / jumlah gambar / 201 foto]
+  -> File   : p03_check_dataset.py (Baris 1-31)
+  -> Isi    : Hitung otomatis jumlah foto di dataset/patin, gabus, lele.
+
+[KEYWORD: cek gambar rusak / korup / unreadable]
+  -> File   : p04_check_image_quality.py (Baris 1-51)
+  -> Isi    : Buka & verify() seluruh 201 foto -> hasil 201/201 terbaca (0 error).
+
+[KEYWORD: segmentasi / SAM / sam2.1 / score SAM / coverage / outside ratio]
+  -> File   : p05_sam_segment_fish_full_dataset.py
+  -> Fungsi : try_load_sam()        (Baris 18) -> Muat sam2.1_b.pt / fallback GrabCut
+              select_box()          (Baris 37) -> Gambar bounding box ikan
+              choose_mask_sam()     (Baris 56) -> Rumus Score = Coverage - 0.65 * Outside
+              segment_with_grabcut()(Baris 92) -> Cadangan segmentasi OpenCV GrabCut
+              show_mask()           (Baris 138)-> Pratinjau hijau (Y/N/R/Q)
+              save_rgba()           (Baris 174)-> Simpan PNG RGBA transparan
+
+[KEYWORD: kompresi / resize / LANCZOS / 1200 piksel]
+  -> File   : p06_compress_sam_dataset.py -> def resize_image() (Baris 10)
+  -> Isi    : Skala s = min(1, 1200/max(W,H)), LANCZOS, PNG compress_level=9.
+
+--- 2. EKSTRAKSI 16 FITUR (HSV + GLCM + HOG) ---
+[KEYWORD: baca RGBA / mask alpha]
+  -> File   : p07_fish_features.py -> def load_image_and_mask() (Baris 56)
+  -> Isi    : Pisahkan citra BGR dan mask foreground (alpha > 0).
+
+[KEYWORD: kanonik / 256x128 / rotasi PCA / alignment / crop ikan]
+  -> File   : p07_fish_features.py -> def align_and_crop_fish() (Baris 171)
+  -> Isi    : Rotasi horizontal ikut sumbu utama (PCA mask) -> kanvas 256x128 px.
+
+[KEYWORD: HSV / warna / mean_h / mean_s / mean_v / std_v]
+  -> File   : p07_fish_features.py
+  -> Fungsi : extract_16_features_detailed()      (Baris 430)
+              extract_16_features_from_bgr_mask() (Baris 512)
+  -> Isi    : BGR->HSV OpenCV, hitung mean H, S, V & std V (ddof=0) khusus piksel mask.
+
+[KEYWORD: GLCM / tekstur / 4 arah / kuantisasi 8 level / contrast / dissimilarity / homogeneity / correlation]
+  -> File   : p07_fish_features.py
+  -> Fungsi : _glcm_stats_detailed()              (Baris 259) -> 4 rumus statistik GLCM
+              _calculate_multidir_glcm_detailed() (Baris 300) -> 8 level, 6 offset 4 arah
+              _calculate_multidir_glcm()          (Baris 351) -> Wrapper cepat
+
+[KEYWORD: HOG / bentuk / CLAHE / Sobel / gradien / 8 bin / L2 norm]
+  -> File   : p07_fish_features.py
+  -> Fungsi : _calculate_hog_8bins_detailed()     (Baris 363) -> CLAHE + Sobel + 8 bin + L2
+              _calculate_hog_8bins()              (Baris 426) -> Wrapper cepat
+
+[KEYWORD: baseline 8 fitur / UTS / perbandingan lama]
+  -> File   : p08_extract_hsv_glcm_8fitur.py
+  -> Fungsi : build_hsv_sheet() (Baris 71), build_glcm_sheet() (Baris 186),
+              build_manual_simulation_sheet() (Baris 342)
+
+--- 3. ALGORITMA SVM (Z-SCORE, KERNEL RBF, SMO, PLATT, ONE-VS-ONE) ---
+[KEYWORD: standardisasi / Z-Score / StandardScaler / normalisasi fitur]
+  -> File   : p09_svm_core.py -> class StandardScalerNP (Baris 9)
+  -> Metode : .fit() (Baris 15), .transform() (Baris 22) -> z = (x - mean) / std.
+
+[KEYWORD: kernel / RBF / Linear / Polynomial / gamma]
+  -> File   : p09_svm_core.py -> def compute_kernel_matrix() (Baris 40)
+  -> Isi    : Rumus kernel Linear, Poly (derajat d), & RBF exp(-gamma * ||xi-xj||^2).
+
+[KEYWORD: SMO / training biner / alpha / support vector / bias b]
+  -> File   : p09_svm_core.py -> class BinarySMOSVM (Baris 55)
+  -> Metode : .fit() (Baris 93)               -> Optimasi SMO John Platt
+              .decision_function() (Baris 208)-> Hitung f(x) = sum(alpha*y*K) + b
+
+[KEYWORD: Platt Scaling / probabilitas biner / sigmoid]
+  -> File   : p09_svm_core.py -> BinarySMOSVM._fit_platt_scaling() (Baris 186)
+              BinarySMOSVM.predict_proba_positive() (Baris 216)
+  -> Isi    : P(+1|x) = 1 / (1 + exp(A*f(x) + B)).
+
+[KEYWORD: One-vs-One / OvO / multi-kelas / voting / Wu-Lin-Weng / simpan model JSON]
+  -> File   : p09_svm_core.py -> class MultiClassSVM (Baris 253)
+  -> Metode : .fit() (Baris 270)              -> Latih 3 pasang (patin-gabus, patin-lele, gabus-lele)
+              .predict_proba() (Baris 300)    -> Probabilitas 3 kelas Wu-Lin-Weng
+              .predict() (Baris 343)          -> Voting OvO
+              .decision_details() (Baris 384) -> Detail per pasang untuk Excel manual
+              .save_json() / .load_json()     (Baris 454 / 475)
+
+[KEYWORD: Stratified Split / K-Fold / Confusion Matrix / Precision / Recall / F1]
+  -> File   : p09_svm_core.py
+  -> Fungsi : stratified_train_test_split()   (Baris 491)
+              stratified_kfold_splits()       (Baris 504)
+              compute_classification_metrics()(Baris 520)
+
+--- 4. TRAINING, TUNING, GRAFIK, EXCEL MANUAL & VALIDASI ---
+[KEYWORD: deduplikasi / duplikat / data leakage / 169 citra unik]
+  -> File   : p10_train_svm_model.py -> def deduplicate_indices() (Baris 312)
+
+[KEYWORD: Grid Search / tuning hyperparameter / 22 kombinasi / C=10 / gamma=0.015625]
+  -> File   : p10_train_svm_model.py -> def run_grid_search_16() (Baris 341)
+
+[KEYWORD: evaluasi K-Fold / 3-Fold / 4-Fold / 5-Fold / Hold-Out]
+  -> File   : p10_train_svm_model.py -> def evaluate_kfold() (Baris 323)
+              def train_and_evaluate() (Baris 1249)
+
+[KEYWORD: grafik / plot / confusion matrix PNG / perbandingan kernel / scatter fitur]
+  -> File   : p10_train_svm_model.py
+  -> Fungsi : save_confusion_matrix_plot()    (Baris 400)
+              save_kernel_comparison_plot()   (Baris 435)
+              save_feature_scatter_plot()     (Baris 502)
+
+[KEYWORD: Excel evaluasi / laporan_evaluasi_svm_v2.xlsx]
+  -> File   : p10_train_svm_model.py -> def build_evaluation_excel() (Baris 534)
+
+[KEYWORD: Excel manual 8 sheet / rumus live / Patin (1).png]
+  -> File   : p11_build_manual_calculation_excel.py
+  -> Fungsi : build_manual_calculation_excel() (Baris 105)
+
+[KEYWORD: validasi otomatis / cocok 100% / uji selisih Excel vs Python]
+  -> File   : p12_validate_project.py
+  -> Fungsi : test_feature_and_svm_consistency() (Baris 48)
+              test_manual_excel_math_vs_python() (Baris 85)
+
+--- 5. APLIKASI DESKTOP (TKINTER + OPENCV) ---
+[KEYWORD: aplikasi desktop / GUI / Tkinter / upload foto / kamera real-time]
+  -> File   : p13_app_deteksi_ikan.py -> class FishDetectorApp (Baris 192)
+  -> Metode : ._load_or_train_model() (Baris 264) -> Muat models/svm_fish_model.json
+              .toggle_camera()        (Baris 661) -> Nyalakan/matikan webcam
+              ._camera_loop()         (Baris 703) -> Deteksi real-time per frame
+              .upload_image()         (Baris 739) -> Buka foto dari komputer
+              ._analyze_and_display() (Baris 784) -> Ekstrak 16 fitur + prediksi SVM
+              ._draw_hog_bars()       (Baris 917) -> Gambar grafik batang 8 bin HOG
+              ._on_roi_press/drag/release (Baris 952-970) -> Tarik kotak GrabCut mouse
+              .export_history_csv()   (Baris 1023)-> Ekspor riwayat deteksi ke CSV
+
+[KEYWORD: segmentasi aplikasi / Auto / BG Diff / GrabCut GUI]
+  -> File   : p07_fish_features.py
+  -> Fungsi : segment_fish_background_diff() (Baris 589)
+              segment_fish_fast_auto()       (Baris 599)
+              segment_fish_grabcut()         (Baris 667)
+              segment_fish_smart()           (Baris 784)
+
+================================================================================
+C. ANGKA PENTING YANG WAJIB HAFAL SAAT PRESENTASI
+================================================================================
+  * Total Dataset          : 201 citra (184 Redmi C67 + 17 sampel variasi)
+  * Dataset Unik           : 169 citra (bebas 32 duplikat: 4 Patin, 28 Gabus)
+  * Jumlah Fitur           : 16 fitur (4 HSV + 4 GLCM 4-arah + 8 HOG)
+  * Model Terbaik          : SVM RBF One-vs-One (C = 10.0, gamma = 0.015625, 50 SV)
+  * Akurasi 5-Fold Unik    : 98,82% (167/169 benar, Macro F1 = 98,35%)
+  * Akurasi Hold-Out Penuh : 100,00% (40/40 benar) | Hold-Out Unik: 97,06% (33/34)
+  * Dampak 8 -> 16 Fitur   : Sampel variasi OOF naik 76,5% -> 100,0% (+23,5%)
+  * Uji End-to-End Aplikasi: 201/201 (100%) Alpha & 17/17 (100%) Variasi GrabCut
+================================================================================

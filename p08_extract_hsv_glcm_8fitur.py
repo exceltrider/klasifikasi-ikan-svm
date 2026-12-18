@@ -8,7 +8,7 @@ from openpyxl.chart import BarChart, Reference
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
-from fish_features import (
+from p07_fish_features import (
     CLASS_NAMES,
     FEATURE_NAMES,
     GLCM_LEVELS,

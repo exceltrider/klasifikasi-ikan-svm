@@ -8,14 +8,14 @@ from pathlib import Path
 import numpy as np
 import openpyxl
 
-from fish_features import (
+from p07_fish_features import (
     CLASS_NAMES,
     FEATURES_16_NAMES,
     extract_16_features_detailed,
     extract_16_features_from_bgr_mask,
     load_image_and_mask,
 )
-from svm_core import MultiClassSVM
+from p09_svm_core import MultiClassSVM
 
 PROJECT_DIR = Path(__file__).resolve().parent
 INPUT_DIR = PROJECT_DIR / "dataset_sam_compressed"

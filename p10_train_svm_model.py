@@ -16,7 +16,7 @@ from openpyxl.chart.series import SeriesLabel
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
-from fish_features import (
+from p07_fish_features import (
     CLASS_NAMES,
     FEATURES_16_NAMES,
     SUPPORTED_EXTENSIONS,
@@ -24,14 +24,14 @@ from fish_features import (
     extract_features_from_bgr_mask,
     load_image_and_mask,
 )
-from svm_core import (
+from p09_svm_core import (
     MultiClassSVM,
     compute_classification_metrics,
     stratified_kfold_splits,
     stratified_train_test_split,
 )
 
-from build_manual_calculation_excel import (
+from p11_build_manual_calculation_excel import (
     MANUAL_EXCEL_PATH,
     build_manual_calculation_excel,
 )
